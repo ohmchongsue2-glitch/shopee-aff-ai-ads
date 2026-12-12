@@ -12,9 +12,10 @@
 <details><summary>วิธีเตรียมไฟล์และดาวน์โหลดแม่แบบ</summary><p>Meta: ส่งออกรายงานแบบแยกรายวัน สกุล THB ใช้ระดับเดียว ไม่รวมแถว Total และไม่ผสมรายงานที่ซ้อนกัน</p><p>แยกสินค้า: ใส่คอลัมน์ Product หรือ สินค้า ในทั้งสองไฟล์ และใช้ชื่อเดียวกัน หรือส่งออกชื่อ/รหัสแคมเปญจาก Meta แล้วจับคู่ด้านล่าง โปรดจับคู่เฉพาะแคมเปญที่ขายสินค้าตัวเดียว</p><p>ยอดขาย: ใช้ยอดรับสุทธิและออเดอร์ที่รับเงินจริงแล้ว ไม่รวมออเดอร์รอเก็บ ยกเลิก หรือคืนเต็มจำนวน รวมตามสินค้าและวันก่อนนำเข้า ใช้วันที่เดียวกันทั้งสองไฟล์ (เวลาไทย)</p><div class="controls"><button class="secondary" id="tplA">แม่แบบค่าแอด</button><button class="secondary" id="tplS">แม่แบบยอดขาย</button><a href="https://adsmanager.facebook.com/adsmanager/" target="_blank" rel="noopener">เปิด Meta Ads Manager</a></div></details></section>
 <section class="panel" id="campaignSearch">
 <h2>ค้นหาชื่อแคมเปญ</h2>
-<p class="muted">ค้นจากชุดค่าแอดที่เปิดอยู่ตามช่วงวันที่ด้านล่าง ชื่อเดียวกันจะแสดงรวมกลุ่ม แต่ยังแยกรหัสเดิมไว้</p>
+<p class="muted">ค้นจากชุดค่าแอดที่เปิดอยู่ตามช่วงวันที่ด้านล่าง ถ้าชื่อไม่เหมือนกัน ให้เปิดแต่ละชื่อแล้วติ๊กแคมเปญที่เป็นสินค้าตัวเดียวกัน เปลี่ยนคำค้นได้โดยรายการที่ติ๊กไว้ยังอยู่</p>
 <div class="controls"><label>ชื่อหรือรหัสแคมเปญ<input type="search" id="campaignQuery" placeholder="เช่น หัวใจ" maxlength="200" style="padding:8px;border:1px solid #a8bdd4;border-radius:8px"></label><label class="check"><input type="checkbox" id="campaignDupes"> เฉพาะชื่อเดียวกันที่มีหลายรหัส</label></div>
 <div id="keywordPanel" class="controls" style="margin-top:8px" hidden><button type="button" id="useKeywordTotal">ใช้ค่าแอดรวมตามคำค้น</button><small id="keywordInfo" aria-live="polite"></small></div>
+<div class="panel" id="pickedPanel" hidden><p><strong id="pickedInfo" aria-live="polite"></strong></p><ul id="pickedList"></ul><p class="muted">เพิ่มหรือลบรายการแล้วกดใช้ยอดรวมอีกครั้ง เพื่ออัปเดตยอดในสรุป</p><div class="controls"><button type="button" id="applyPicked">ใช้ยอดรวมที่ติ๊กไว้</button><button class="secondary" type="button" id="clearPicked">ล้างรายการที่ติ๊ก</button></div></div>
 <p id="campaignInfo" class="status muted" aria-live="polite"></p><div id="campaignMatches"></div>
 </section>
 <section class="panel" id="ordersSheet">
@@ -50,4 +51,4 @@
 </section>
 <section class="panel"><h2>เทียบรายวัน</h2><p class="key"><b>ค่าแอด</b><b>ยอดรับจริง</b></p><div class="chart" id="chart"></div><p class="muted" id="chartHint"></p></section>
 <section class="panel"><h2>ตัวเลขรายวัน</h2><div class="scroll"><table><thead><tr><th>วันที่</th><th>ค่าแอด</th><th>ยอดรับจริง</th><th>ออเดอร์จ่ายแล้ว</th><th>ยอดขาย ÷ ค่าแอด</th></tr></thead><tbody id="rows"></tbody></table></div><p class="muted">อัตรายอดขาย ÷ ค่าแอดใช้ยอดรวมตามช่วง ไม่ใช่ยอดที่ Meta ระบุว่ามาจากโฆษณา ค่าแอดต่อออเดอร์ใช้ยอดรวมเช่นกัน ส่วนต่างยังไม่หักต้นทุนสินค้า ค่าส่ง หรือค่าธรรมเนียม</p></section>
-<p class="muted" style="margin-top:12px">ไฟล์ CSV และรายงานที่โหลดอยู่ในเบราว์เซอร์เครื่องนี้ ค่าแอดจาก Meta ดึงเมื่อกดปุ่ม ไม่ดึงเบื้องหลัง</p></main><script src="/report-board.js?v=multi-meta-accounts"></script></html>
+<p class="muted" style="margin-top:12px">ไฟล์ CSV และรายงานที่โหลดอยู่ในเบราว์เซอร์เครื่องนี้ ค่าแอดจาก Meta ดึงเมื่อกดปุ่ม ไม่ดึงเบื้องหลัง</p></main><script src="/report-board.js?v=manual-campaign-picks"></script></html>
