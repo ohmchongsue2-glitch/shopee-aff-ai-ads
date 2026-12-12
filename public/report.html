@@ -10,6 +10,12 @@
 <button class="secondary" id="sample">ลองข้อมูลตัวอย่าง</button><button class="secondary" id="reset">ล้างข้อมูล</button></div>
 <small id="sources" class="status">ยังไม่มีไฟล์จริง</small><div id="notice" aria-live="polite"></div><div id="demo" hidden>ข้อมูลตัวอย่างเท่านั้น ไม่ใช่ยอดจริงของร้าน</div>
 <details><summary>วิธีเตรียมไฟล์และดาวน์โหลดแม่แบบ</summary><p>Meta: ส่งออกรายงานแบบแยกรายวัน สกุล THB ใช้ระดับเดียว ไม่รวมแถว Total และไม่ผสมรายงานที่ซ้อนกัน</p><p>แยกสินค้า: ใส่คอลัมน์ Product หรือ สินค้า ในทั้งสองไฟล์ และใช้ชื่อเดียวกัน หรือส่งออกชื่อ/รหัสแคมเปญจาก Meta แล้วจับคู่ด้านล่าง โปรดจับคู่เฉพาะแคมเปญที่ขายสินค้าตัวเดียว</p><p>ยอดขาย: ใช้ยอดรับสุทธิและออเดอร์ที่รับเงินจริงแล้ว ไม่รวมออเดอร์รอเก็บ ยกเลิก หรือคืนเต็มจำนวน รวมตามสินค้าและวันก่อนนำเข้า ใช้วันที่เดียวกันทั้งสองไฟล์ (เวลาไทย)</p><div class="controls"><button class="secondary" id="tplA">แม่แบบค่าแอด</button><button class="secondary" id="tplS">แม่แบบยอดขาย</button><a href="https://adsmanager.facebook.com/adsmanager/" target="_blank" rel="noopener">เปิด Meta Ads Manager</a></div></details></section>
+<section class="panel" id="campaignSearch">
+<h2>ค้นหาชื่อแคมเปญ</h2>
+<p class="muted">ค้นจากชุดค่าแอดที่เปิดอยู่ตามช่วงวันที่ด้านล่าง ชื่อเดียวกันจะแสดงรวมกลุ่ม แต่ยังแยกรหัสเดิมไว้</p>
+<div class="controls"><label>ชื่อหรือรหัสแคมเปญ<input type="search" id="campaignQuery" placeholder="เช่น โคมไฟ LED" maxlength="200" style="padding:8px;border:1px solid #a8bdd4;border-radius:8px"></label><label class="check"><input type="checkbox" id="campaignDupes"> เฉพาะชื่อเดียวกันที่มีหลายรหัส</label></div>
+<p id="campaignInfo" class="status muted" aria-live="polite"></p><div id="campaignMatches"></div>
+</section>
 <section class="panel" id="ordersSheet">
 <h2>ตารางออเดอร์เทียบค่าแอด</h2>
 <p class="muted">เหมือนแยกสินค้าใน Excel: เลือกช่วงวันที่ด้านล่าง แล้วดูจำนวนออเดอร์ สถานะ ยอดชำระ และค่าแอดรายสินค้า</p>
