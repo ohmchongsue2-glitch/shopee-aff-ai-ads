@@ -113,8 +113,37 @@ function pastedDay(raw) {
  const a=v.match(/^(\d{1,2})\s+([ก-๙.]+)\s+(\d{4})(?:\s|$)/);
  return a&&MetaMonths[a[2].replaceAll('.','')]?day(a[3]+'-'+MetaMonths[a[2].replaceAll('.','')]+'-'+a[1]):'';
 }
+
+function metaVerticalRows(raw){
+ const lines=String(raw??'').replace(/\u00a0/g,' ').split(/\r?\n/).map(x=>x.trim());
+ const starts=[];
+ for(let i=0;i<lines.length;i++)if(/^#\s*\d{6,25}$/.test(lines[i]))starts.push(i);
+ if(!starts.length)return null;
+ const rows=[['Order ID','Date','Payment Status','Total']];
+ const knownPaid=/^(?:ชำระเงินแล้ว|ชําระเงินแล้ว|ชำระแล้ว|จ่ายแล้ว|ชำระเงินเรียบร้อย|paid|payment completed)$/i;
+ const knownPending=/^(?:ยังไม่ได้ชำระเงิน|ยังไม่ชำระเงิน|ยังไม่ชำระ|รอชำระเงิน|รอชำระ|unpaid|pending payment)$/i;
+ const knownCancel=/^(?:ยกเลิกแล้ว|ยกเลิก|คืนเงินแล้ว|คืนเงิน|คืนสินค้าแล้ว|ตีกลับ|cancelled|canceled|returned|refunded)$/i;
+ let good=0;
+ for(let n=0;n<starts.length;n++){
+  const i=starts[n], j=starts[n+1]??lines.length;
+  const part=lines.slice(i+1,j).filter(Boolean);
+  const at=part.findIndex(x=>pastedDay(x));
+  if(at<0){rows.push([lines[i].replace(/\D/g,''),'','','']);continue;}
+  good++;
+  // A display can contain both shipping and payment badges. Only clear payment or
+  // cancellation labels count. A repeated badge does not make an extra order.
+  const after=part.slice(at+1);
+  const amount=after.find(x=>/^(?:฿\s*[\d,]+(?:\.\d{1,2})?|[\d,]+(?:\.\d{1,2})?\s*(?:บาท|THB))$/i.test(x))??'';
+  const c=after.some(x=>knownCancel.test(x)), p=after.some(x=>knownPaid.test(x)), u=after.some(x=>knownPending.test(x));
+  const status=c?'คืนเงินแล้ว':p===u?'':p?'ชำระเงินแล้ว':'รอชำระเงิน';
+  rows.push([lines[i].replace(/\D/g,''),part[at],status,amount]);
+ }
+ return good?rows:null;
+}
+
 function metaPaste(raw,product,allowRows,structured){
- let rows=structured?.length?structured:readCSV(raw);
+ const vertical=metaVerticalRows(raw);if(vertical&&!product.trim())product='ยังไม่ระบุสินค้า (ออเดอร์)';
+ let rows=vertical??(structured?.length?structured:readCSV(raw));
  if(rows.every(r=>r.length===1))rows=rows.map(r=>r[0].trim().split(/\s{2,}|\s*\|\s*/));
  if(rows.length>15000)throw Error('กรุณาแบ่งวางครั้งละไม่เกิน 15,000 แถว');
  const Q=v=>'"'+String(v??'').replaceAll('"','""')+'"';
