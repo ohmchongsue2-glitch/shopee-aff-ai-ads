@@ -7,6 +7,74 @@ const settingsFile=path.join(settingsDir,'settings.json');
 const {installSecurity,secretStore}=require('./security');
 const settingsSeal=secretStore(process.env.SETTINGS_ENCRYPTION_KEY);
 installSecurity(app,{dir:settingsDir,origin:process.env.APP_ORIGIN});
+
+function registerProductReport(app, getConfig, readGraph) {
+ const canon=x=>String(x??'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+ const labels=new Set(['BU14','BU15','BU17']);
+ const names={'BU14':'BU1-4','BU15':'BU1-5','BU17':'BU1-7'};
+ const explicit={'BU14':'1075466143345266','BU17':'1604195373359453'};
+ const idOK=x=>typeof x==='string'&&/^\d{6,25}$/.test(x);
+ const dt=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;
+ let cache=null,requests=[],active=0,building=null;
+ function failure(status,error){return Object.assign(Error(error),{status});}
+ async function read(path,params,pageLimit){
+  const data=[],seen=new Set();let after='';
+  const token=getConfig().token;
+  if(!token)throw failure(503,'ยังไม่มีโทเค็น Meta ในระบบเดิม');
+  for(let i=0;i<pageLimit;i++){
+   const q=new URLSearchParams(params);if(after)q.set('after',after);
+   let j;try{j=await readGraph(path+'?'+q.toString(),{},token,true);}catch(e){
+    if(e.metaRate)throw failure(429,'Meta จำกัดคำขอชั่วคราว');
+    if(Number(e.meta?.code)===190)throw failure(424,'โทเค็นเดิมหมดอายุหรือถูกยกเลิก');
+    if([10,200].includes(Number(e.meta?.code)))throw failure(403,'โทเค็นเดิมไม่มีสิทธิ์อ่านบัญชีนี้');
+    throw failure(502,'ระบบเดิมยังอ่านข้อมูลจาก Meta ไม่สำเร็จ');
+   }
+   if(!Array.isArray(j?.data))throw failure(502,'Meta ตอบข้อมูลไม่ครบ');
+   data.push(...j.data);
+   if(!j.paging?.next)return data;
+   after=j.paging?.cursors?.after;if(typeof after!=='string'||!after||after.length>4096||seen.has(after))break;seen.add(after);
+  }
+  throw failure(422,'รายงานยาวเกินขอบเขต กรุณาลดช่วงวันที่');
+ }
+ async function accounts(){
+  if(cache&&Date.now()<cache.until)return cache.data;
+  if(!building)building=(async()=>{
+   const rows=await read('/me/adaccounts',{fields:'account_id,name,currency,timezone_name',limit:'100'},5);
+   const data=[];
+   for(const label of labels){
+    const matches=rows.filter(x=>idOK(x.account_id)&&(explicit[label]?x.account_id===explicit[label]:canon(x.name)===label));
+    if(matches.length===1){const x=matches[0];data.push({id:x.account_id,name:names[label],currency:x.currency,timezone:String(x.timezone_name??'').slice(0,64)});}
+   }
+   cache={data,until:Date.now()+120000};return data;
+  })().finally(()=>{building=null;});
+  return building;
+ }
+ app.get('/api/meta-product-report/:report',async(req,res)=>{
+  res.set('Cache-Control','private, no-store');
+  if(req.method!=='GET'||!req.auth)return res.status(401).json({error:'กรุณาเข้าสู่ระบบก่อนใช้งาน'});
+  const kind=req.params.report;
+  if(!['accounts','insights'].includes(kind))return res.status(404).json({error:'Not found'});
+  const now=Date.now();requests=requests.filter(t=>now-t<60000);
+  if(active>=2||requests.length>=10)return res.status(429).json({error:'กรุณารอสักครู่ก่อนดึงอีกครั้ง'});
+  requests.push(now);active++;
+  try{
+   if(kind==='accounts')return res.json({data:await accounts()});
+   const {account,since,until}=req.query;
+   if(!idOK(account)||!dt(since)||!dt(until)||since>until||Date.parse(until)-Date.parse(since)>30*86400000)return res.status(400).json({error:'เลือกบัญชีและช่วงวันที่ไม่เกิน 31 วัน'});
+   const selected=(await accounts()).find(x=>x.id===account&&x.currency==='THB');
+   if(!selected)return res.status(403).json({error:'ไม่พบบัญชีในขอบเขตที่อนุญาต หรือไม่ใช่สกุลบาท'});
+   const r=await read('/act_'+account+'/insights',{level:'campaign',time_increment:'1',time_range:JSON.stringify({since,until}),fields:'campaign_id,campaign_name,date_start,date_stop,spend,account_currency',limit:'250'},8);
+   const out=r.map(x=>{
+    if(!dt(x.date_start)||x.date_start!==x.date_stop||x.date_start<since||x.date_start>until||!idOK(x.campaign_id)||x.account_currency!=='THB'||!/^\d+(?:\.\d+)?$/.test(x.spend))throw failure(502,'Meta ส่งแถวรายงานที่อ่านไม่ได้');
+    return {date:x.date_start,id:x.campaign_id,campaign:String(x.campaign_name??'').slice(0,250),spend:String(x.spend)};
+   });
+   res.json({data:out,asOf:new Date().toISOString()});
+  }catch(e){res.status(e.status||502).json({error:e.status?e.message:'อ่านรายงานไม่สำเร็จ'});}
+  finally{active--;}
+ });
+}
+
+registerProductReport(app,()=>cfg(),(...args)=>meta(...args));
 app.use(express.json({limit:'15mb',strict:true}));
 app.use('/api',(q,s,next)=>{
  for(const field of ['pageId','postId'])if(q.query[field]!==undefined&&(typeof q.query[field]!=='string'||!(field==='pageId'?/^\d+$/:/^\d+_\d+$/).test(q.query[field])))return s.status(400).json({error:'ID ไม่ถูกต้อง'});
