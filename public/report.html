@@ -13,7 +13,8 @@
 <section class="panel" id="campaignSearch">
 <h2>ค้นหาชื่อแคมเปญ</h2>
 <p class="muted">ค้นจากชุดค่าแอดที่เปิดอยู่ตามช่วงวันที่ด้านล่าง ชื่อเดียวกันจะแสดงรวมกลุ่ม แต่ยังแยกรหัสเดิมไว้</p>
-<div class="controls"><label>ชื่อหรือรหัสแคมเปญ<input type="search" id="campaignQuery" placeholder="เช่น โคมไฟ LED" maxlength="200" style="padding:8px;border:1px solid #a8bdd4;border-radius:8px"></label><label class="check"><input type="checkbox" id="campaignDupes"> เฉพาะชื่อเดียวกันที่มีหลายรหัส</label></div>
+<div class="controls"><label>ชื่อหรือรหัสแคมเปญ<input type="search" id="campaignQuery" placeholder="เช่น หัวใจ" maxlength="200" style="padding:8px;border:1px solid #a8bdd4;border-radius:8px"></label><label class="check"><input type="checkbox" id="campaignDupes"> เฉพาะชื่อเดียวกันที่มีหลายรหัส</label></div>
+<div id="keywordPanel" class="controls" style="margin-top:8px" hidden><button type="button" id="useKeywordTotal">ใช้ค่าแอดรวมตามคำค้น</button><small id="keywordInfo" aria-live="polite"></small></div>
 <p id="campaignInfo" class="status muted" aria-live="polite"></p><div id="campaignMatches"></div>
 </section>
 <section class="panel" id="ordersSheet">
@@ -43,9 +44,10 @@
 <p class="muted status" id="tierCostStatus" aria-live="polite"></p></section>
 <section class="panel" id="shippingSummary"><h2>สรุปยอดหลังค่าส่งและค่าแอด</h2>
 <p class="muted">ยอดชำระแล้ว − VAT ขาย − ค่าส่ง 18 บาทต่อออเดอร์ − ค่าแอดที่เลือก − ต้นทุนสินค้า (เมื่อกรอกครบ) ยังไม่รวมค่าธรรมเนียมอื่นหรือเครดิตภาษีซื้อ</p>
+<p class="muted">รวมหลายแคมเปญตามชื่อสินค้าได้ที่ <a href="#campaignQuery">ค้นหาชื่อแคมเปญ</a></p>
 <div class="controls"><label>ค่าแอดที่จะหัก<select id="costAdChoice"><option value="">เลือกยอดค่าแอด</option></select></label><label class="check"><input type="checkbox" id="salesVat" checked> หัก VAT ขาย 7% (ราคารวม VAT แล้ว)</label></div>
 <p class="muted status" id="costScope" aria-live="polite"></p><div class="grid" id="costCards"></div>
 </section>
 <section class="panel"><h2>เทียบรายวัน</h2><p class="key"><b>ค่าแอด</b><b>ยอดรับจริง</b></p><div class="chart" id="chart"></div><p class="muted" id="chartHint"></p></section>
 <section class="panel"><h2>ตัวเลขรายวัน</h2><div class="scroll"><table><thead><tr><th>วันที่</th><th>ค่าแอด</th><th>ยอดรับจริง</th><th>ออเดอร์จ่ายแล้ว</th><th>ยอดขาย ÷ ค่าแอด</th></tr></thead><tbody id="rows"></tbody></table></div><p class="muted">อัตรายอดขาย ÷ ค่าแอดใช้ยอดรวมตามช่วง ไม่ใช่ยอดที่ Meta ระบุว่ามาจากโฆษณา ค่าแอดต่อออเดอร์ใช้ยอดรวมเช่นกัน ส่วนต่างยังไม่หักต้นทุนสินค้า ค่าส่ง หรือค่าธรรมเนียม</p></section>
-<p class="muted" style="margin-top:12px">ไฟล์ CSV และรายงานที่โหลดอยู่ในเบราว์เซอร์เครื่องนี้ ค่าแอดจาก Meta ดึงเมื่อกดปุ่ม ไม่ดึงเบื้องหลัง</p></main><script src="/report-board.js?v=sales-vat-7"></script></html>
+<p class="muted" style="margin-top:12px">ไฟล์ CSV และรายงานที่โหลดอยู่ในเบราว์เซอร์เครื่องนี้ ค่าแอดจาก Meta ดึงเมื่อกดปุ่ม ไม่ดึงเบื้องหลัง</p></main><script src="/report-board.js?v=campaign-keyword-total"></script></html>
