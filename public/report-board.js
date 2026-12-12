@@ -97,7 +97,7 @@ function show(){
 function dateReset(){const all=[...Object.keys(state.ad?.data??{}),...Object.keys(state.sales?.data??{}),...(state.orders?.model?.data??[]).map(x=>x.d)].sort();$('from').value=all[0]??'';$('to').value=all.at(-1)??'';}
 for(const k of ['ad','sales'])$(k==='ad'?'adFile':'salesFile').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{if(f.size>20*1024*1024)throw Error('ไฟล์เกิน 20 MB กรุณาแยกไฟล์หรือสรุปรายวัน');let raw=await f.text();if(raw.includes('\uFFFD'))raw=new TextDecoder('windows-874').decode(await f.arrayBuffer());const data=importCSV(raw,k);if(state.demo)state={};state[k]={...data,name:f.name};dateReset();$('notice').textContent=data.skipped?'ตรวจ '+data.skipped+' แถวที่ข้ามก่อนใช้รายงานจริง (รวมแถว Total หากมี)':'';save();show();}catch(err){$('notice').textContent=err.message;}finally{e.target.value='';}});
 $('sample').onclick=()=>{if((state.ad||state.sales)&&!state.demo&&!confirm('แทนข้อมูลที่เปิดอยู่ด้วยตัวอย่างหรือไม่?'))return;state={demo:true,campaignMap:{'id:101':'โมบายหัวใจ','id:102':'โคมไฟสวน'},ad:{...importCSV(adT,'ad'),name:'ตัวอย่างค่าแอด'},sales:{...importCSV(salesT,'sales'),name:'ตัวอย่างยอดขาย'}};dateReset();$('notice').textContent='';save();show();};
-$('reset').onclick=()=>{if((state.ad||state.sales)&&!confirm('ล้างข้อมูลที่บันทึกไว้ในเบราว์เซอร์นี้หรือไม่?'))return;state={};dateReset();$('vat').checked=false;$('notice').textContent='';save();show();};
+$('reset').onclick=()=>{if((state.ad||state.sales)&&!confirm('ล้างข้อมูลที่บันทึกไว้ในเบราว์เซอร์นี้หรือไม่?'))return;state={};dateReset();$('vat').checked=false;if($('salesVat'))$('salesVat').checked=true;$('notice').textContent='';save();show();};
 function csv(name,x){const url=URL.createObjectURL(new Blob(['\uFEFF'+x],{type:'text/csv;charset=utf-8'}));const a=el('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 $('tplA').onclick=()=>csv('meta-template.csv','Date,Product,Campaign ID,Campaign name,Amount spent (THB)\n');$('tplS').onclick=()=>csv('sales-template.csv','Date,Product,Net sales,Paid orders\n');
 for(const id of ['from','to','vat'])$(id).onchange=()=>{state.filters={from:$('from').value,to:$('to').value,vat:$('vat').checked};save();show();};
@@ -400,21 +400,25 @@ function campaignNameRows(ads,from,to,vat,query='',onlyDuplicates=false){
  render();
 })();
 
-function buildCostTotals({orders, sales, product, from, to, adDays, adSpend, adsRange}) {
+function buildCostTotals({orders, sales, product, from, to, adDays, adSpend, adsRange, salesVat = false}) {
  const filtered=(orders??[]).filter(r=>(!from||r.d>=from)&&(!to||r.d<=to)&&(!product||r.key===product));
  const days=new Set();let countPaid=null,paid=0,unknownPaidAmount=0;
  if(orders){if(filtered.length)countPaid=0;for(const row of filtered)if(row.status==='paid'){countPaid++;days.add(row.d);if(row.amount==null)unknownPaidAmount++;else paid+=row.amount;}}
  else if(sales){for(const [d,[amount,qty]] of Object.entries(sales)){if((from&&d<from)||(to&&d>to))continue;countPaid=(countPaid??0)+qty;paid+=amount;if(qty>0||amount!==0)days.add(d);}}
  const shipping=countPaid==null?null:countPaid*18;
  const revenue=countPaid==null||unknownPaidAmount?null:paid;
- const pre=revenue==null?null:revenue-shipping;
+ const outputVat=revenue==null?null:salesVat?Math.round(revenue*700/107)/100:0;
+ const netSales=revenue==null?null:Math.round((revenue-outputVat)*100)/100;
+ const pre=netSales==null?null:Math.round((netSales-shipping)*100)/100;
  const sufficient=[...days].every(d=>adsRange?adsRange.from<=d&&d<=adsRange.to:adDays.has(d));
  const post=pre==null||adSpend==null||!sufficient?null:Math.round((pre-adSpend)*100)/100;
- return {countPaid,shipping,revenue,pre,post,sufficient,unknownPaidAmount};
+ return {countPaid,shipping,revenue,outputVat,netSales,pre,post,sufficient,unknownPaidAmount};
 }
 
 ;(()=>{
- const choice=$('costAdChoice');
+ const choice=$('costAdChoice'), salesVat=$('salesVat');
+ salesVat.checked=state.salesVat!==false;
+ salesVat.onchange=()=>{state.salesVat=salesVat.checked;save();render();};
  const groupID=x=>'name:'+H(x.name.normalize('NFKC'));
  const signature=()=>JSON.stringify([state.ad?.name??null,Object.keys(state.ad?.data??{}).sort(),state.ad?.count??null]);
  let chosen='', origin='';
@@ -441,10 +445,10 @@ function buildCostTotals({orders, sales, product, from, to, adDays, adSpend, ads
   choice.replaceChildren(new Option('เลือกยอดค่าแอด',''),...[...choices].map(([id,x])=>new Option(x.label+' · '+cashx(x.amount),id)));
   choice.value=chosen;
   const src=choices.get(chosen),orders=state.orders?.model?.data;
-  const data=buildCostTotals({orders,sales:product?g?.sales:state.sales?.data,product,from,to,adDays:new Set(src?.days??[]),adSpend:src?.amount??null,adsRange:metaRange});
+  const data=buildCostTotals({orders,sales:product?g?.sales:state.sales?.data,product,from,to,adDays:new Set(src?.days??[]),adSpend:src?.amount??null,adsRange:metaRange,salesVat:salesVat.checked});
   const tiers=productTierTotals(orders,state.tierCosts??{},{product,from,to});
   const margin=data.post!==null&&tiers.total!==null?Math.round((data.post-tiers.total)*100)/100:null;
-  const vals=[['ออเดอร์ชำระแล้ว',data.countPaid==null?'—':qty(data.countPaid)],['ยอดชำระแล้ว',cashx(data.revenue)],['ค่าส่ง (18 บาท/ออเดอร์)',cashx(data.shipping)],['เหลือก่อนหักค่าแอด',cashx(data.pre)],['ค่าแอดที่เลือก',cashx(src?.amount)],['เหลือหลังค่าส่งและค่าแอด',cashx(data.post)],['ต้นทุนสินค้ารวม',cashx(tiers.total)],['เหลือหลังหักต้นทุนสินค้า',cashx(margin)]];
+  const vals=[['ออเดอร์ชำระแล้ว',data.countPaid==null?'—':qty(data.countPaid)],['ยอดชำระแล้ว',cashx(data.revenue)],...(salesVat.checked?[['VAT ขาย (ยอดชำระ × 7/107)',cashx(data.outputVat)],['ยอดขายไม่รวม VAT',cashx(data.netSales)]]:[]),['ค่าส่ง (18 บาท/ออเดอร์)',cashx(data.shipping)],['เหลือก่อนหักค่าแอด',cashx(data.pre)],['ค่าแอดที่เลือก',cashx(src?.amount)],['เหลือหลัง VAT ขาย ค่าส่ง และค่าแอด',cashx(data.post)],['ต้นทุนสินค้ารวม',cashx(tiers.total)],['เหลือหลังหักต้นทุนสินค้า',cashx(margin)]];
   $('costCards').replaceChildren(...vals.map(([n,v])=>{const c=el('article');c.className='card';c.append(el('span',n),el('strong',v));return c;}));
   const label=product?$('productSelect').selectedOptions[0]?.textContent:'รวมสินค้าที่แสดง';
   $('costScope').textContent='ออเดอร์: '+label+' · '+(src?'ค่าแอด: '+src.label+(vat?' (รวม VAT ตามที่เลือก)':''):'เลือกยอดค่าแอดที่ตรงกับออเดอร์ก่อน')+(chosen.startsWith('name:')&&!product?' · กำลังหักค่าแอดกลุ่มเดียวจากออเดอร์ที่แสดงทั้งหมด':'')+(data.unknownPaidAmount?' · ออเดอร์ชำระแล้วบางรายการไม่มียอดเงิน':'')+(src&&!data.sufficient?' · ค่าแอดไม่ครอบคลุมวันของออเดอร์ที่ชำระแล้ว จึงยังไม่สรุปยอดหลังหัก':'')+((chosen==='all'&&product)?' · ระวัง: นี่คือค่าแอดทั้งหมด แต่กำลังดูออเดอร์เฉพาะสินค้า':'');
