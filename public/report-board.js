@@ -26,8 +26,8 @@ function importCSV(t,kind){
  const ns=values.map(i=>num(r[i]));if(!d||ns.some(x=>!Number.isFinite(x))||(kind==='ad'&&ns[0]<0)||(kind==='sales'&&(!Number.isInteger(ns[1])||ns[1]<0))){skipped++;continue;}
  const a=data[d]??(data[d]=[0,0]);a[0]+=ns[0];a[1]+=ns[1]??0;count++;
  const product=String(r[prod]??'').trim(), name=String(r[camp]??'').trim(), id=String(r[campID]??'').trim();
- const campaign=kind==='ad'&&!product&&(id||name)?{key:id?'id:'+id:'name:'+H(name),label:name||id,id}:null;
- const key=JSON.stringify(product?['product',H(product)]:campaign?['campaign',campaign.key]:['none']);
+ const campaign=kind==='ad'&&(id||name)?{key:id?'id:'+id:'name:'+H(name),label:name||id,id}:null;
+ const key=JSON.stringify(product?['product',H(product),campaign?.key??'']:campaign?['campaign',campaign.key]:['none']);
  const b=buckets[key]??(buckets[key]={product,campaign,data:Object.create(null)});const t=b.data[d]??(b.data[d]=[0,0]);t[0]+=ns[0];t[1]+=ns[1]??0;
  }
  if(!count)throw Error('ไม่มีแถวที่อ่านได้ ใช้วันที่ YYYY-MM-DD หรือ DD/MM/YYYY และตัวเลขตามแม่แบบ');return {data,count,skipped,buckets:Object.values(buckets)};
@@ -42,7 +42,7 @@ function productView(ad,sales,map){
  const groups=new Map(), campaigns=new Map();
  for(const [k,src] of [['ad',ad],['sales',sales]]) if(src){
   for(const b of src.buckets??[{data:src.data}]){
-   const c=b.campaign;if(c)campaigns.set(c.key,c);
+   const c=b.campaign;if(c&&!b.product)campaigns.set(c.key,c);
    const label=b.product||(c&&Object.hasOwn(map,c.key)?map[c.key]:'')||'';
    const key=label?'p:'+H(label):'unassigned';
    const g=groups.get(key)??{label:label||'ยังไม่ระบุสินค้า'};
@@ -90,6 +90,7 @@ function show(){
  const ct=r.daily.slice(-14), peak=Math.max(1,...ct.flatMap(d=>[d.x??0,d.y??0]));$('chart').replaceChildren(...ct.map(({d,x,y})=>{const line=el('div');line.className='plot';const track=el('div');track.className='track';for(const [n,v] of [['ค่าแอด',x],['ยอดรับจริง',y]]){const b=el('div');b.className='bar';b.style.width=Math.max(0,(v??0)/peak*100)+'%';b.title=n+': '+cash(v);track.append(b);}line.append(el('span',d.slice(8)+'/'+d.slice(5,7)),track);return line;}));
  $('chartHint').textContent=!ct.length?'ยังไม่มีข้อมูลในช่วงนี้':r.daily.length>14?'กราฟแสดง 14 วันที่มีข้อมูลล่าสุด ดูวันอื่นได้ในตาราง':'';
  if(window.renderOrderSheet) window.renderOrderSheet();
+ if(window.renderCampaignSearch) window.renderCampaignSearch();
 }
 function dateReset(){const all=[...Object.keys(state.ad?.data??{}),...Object.keys(state.sales?.data??{}),...(state.orders?.model?.data??[]).map(x=>x.d)].sort();$('from').value=all[0]??'';$('to').value=all.at(-1)??'';}
 for(const k of ['ad','sales'])$(k==='ad'?'adFile':'salesFile').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{if(f.size>20*1024*1024)throw Error('ไฟล์เกิน 20 MB กรุณาแยกไฟล์หรือสรุปรายวัน');let raw=await f.text();if(raw.includes('\uFFFD'))raw=new TextDecoder('windows-874').decode(await f.arrayBuffer());const data=importCSV(raw,k);if(state.demo)state={};state[k]={...data,name:f.name};dateReset();$('notice').textContent=data.skipped?'ตรวจ '+data.skipped+' แถวที่ข้ามก่อนใช้รายงานจริง (รวมแถว Total หากมี)':'';save();show();}catch(err){$('notice').textContent=err.message;}finally{e.target.value='';}});
@@ -348,4 +349,51 @@ if(typeof module!=='undefined')module.exports={parseOrderTable,ordersView,safeOr
    status('ดึงค่าแอดสำเร็จ '+rows.length+' แถว · รวม '+cash(spend)+' ก่อน VAT');
   }catch(e){status(e.message+' · ไม่เปลี่ยนรายงานเดิม');}finally{freeze(false);}
  };
+})();
+
+function campaignNameRows(ads,from,to,vat,query='',onlyDuplicates=false){
+ const groups=new Map();
+ const input=H(String(query??'').normalize('NFKC'));
+ for(const b of ads?.buckets??[]){
+  const c=b.campaign;if(!c||!c.label)continue;
+  const groupKey=H(c.label.normalize('NFKC'));
+  const use=calc(b.data,null,from,to,vat);
+  if(!use.ca)continue;
+  const entry=groups.get(groupKey)??{name:c.label,ids:new Map(),total:0,hasUnknownId:false};
+  groups.set(groupKey,entry);
+  const key=c.id||'unidentified';
+  const item=entry.ids.get(key)??{id:c.id,amount:0,products:new Set()};
+  entry.ids.set(key,item);item.amount+=use.spent;entry.total+=use.spent;
+  if(b.product)item.products.add(b.product);
+  if(!c.id)entry.hasUnknownId=true;
+ }
+ return [...groups].map(([key,g])=>({...g,matched:key.includes(input)||[...g.ids.values()].some(x=>x.id&&H(x.id).includes(input)),idCount:[...g.ids.values()].filter(x=>x.id).length})).filter(x=>x.matched&&(!onlyDuplicates||x.idCount>1)).sort((a,b)=>b.total-a.total||a.name.localeCompare(b.name,'th'));
+}
+
+;(()=>{
+ const root=$('campaignMatches');
+ function render(){
+  const ads=state.ad,rows=campaignNameRows(ads,$('from').value,$('to').value,$('vat').checked,$('campaignQuery').value,$('campaignDupes').checked);
+  const weak=rows.some(x=>x.hasUnknownId);
+  $('campaignInfo').textContent=!ads?'ดึงค่าแอดจาก Meta หรือเลือก CSV ค่าแอดก่อน':
+   !ads.buckets?.some(x=>x.campaign)?'ชุดค่าแอดนี้ไม่มีชื่อแคมเปญ ให้ดึงจาก Meta ใหม่ หรือใช้ CSV ที่มี Campaign name และ Campaign ID':
+   !rows.length?'ไม่พบแคมเปญตรงคำค้นในช่วงนี้':rows.length+' กลุ่ม'+(rows.length>80?' · แสดง 80 กลุ่มแรก เพิ่มคำค้นเพื่อเจาะจง':'')+(weak?' · บางแถวไม่มีรหัส จึงแยกชื่อซ้ำไม่ได้ทั้งหมด':'');
+  const expanded = new Set([...root.querySelectorAll('details[open]')].map(d=>d.dataset.key));
+  root.replaceChildren(...rows.slice(0,80).map(g=>{
+   const d=el('details');d.className='panel';d.style.padding='10px 14px';d.dataset.key=g.name;d.open=expanded.has(g.name);
+   d.append(el('summary',g.name+' · '+(g.idCount?qty(g.idCount)+' รหัส':'ไม่มีรหัส')+' · '+cash(g.total)));
+   const ul=el('ul');
+   for(const it of g.ids.values()){
+    const assigned=[...it.products];
+    const key=it.id?'id:'+it.id:'name:'+H(g.name);
+    if(!assigned.length&&Object.hasOwn(state.campaignMap??{},key)&&state.campaignMap[key])assigned.push(state.campaignMap[key]);
+    ul.append(el('li',(it.id||'ไม่มีรหัสในไฟล์')+' · '+cash(it.amount)+(assigned.length?' · '+assigned.join(', '):'')));
+   }
+   d.append(ul);return d;
+  }));
+ }
+ window.renderCampaignSearch=render;
+ $('campaignQuery').oninput=render;
+ $('campaignDupes').onchange=render;
+ render();
 })();
