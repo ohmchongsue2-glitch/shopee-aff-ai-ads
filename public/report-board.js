@@ -305,50 +305,86 @@ if(typeof module!=='undefined')module.exports={parseOrderTable,ordersView,safeOr
  display();
 })();
 
+
+function combineMetaAccounts(results,since,until){
+ const keys=new Set(), lines=[], sourceAccounts=[];
+ const q=x=>'"'+String(x).replaceAll('"','""')+'"';
+ for(const {account,rows} of results){
+  let amount=0;
+  for(const r of rows){
+   const id=String(r.id??''), d=day(r.date), spend=num(r.spend);
+   if(!/^\d+$/.test(id)||!d||d<since||d>until||!Number.isFinite(spend)||spend<0)throw Error('ข้อมูลค่าแอดไม่สมบูรณ์ใน '+account.name);
+   const key=d+'|'+id;
+   if(keys.has(key))throw Error('พบแคมเปญและวันที่ซ้ำในชุดค่าแอด จึงยังไม่รวมยอด');
+   keys.add(key);amount+=spend;lines.push([d,id,q(r.campaign??''),spend].join(','));
+  }
+  sourceAccounts.push({id:account.id,name:account.name,count:rows.length,amount});
+ }
+ if(!lines.length)return null;
+ const next=importCSV('Date,Campaign ID,Campaign name,Amount spent (THB)\n'+lines.join('\n'),'ad');
+ if(next.skipped||next.count!==lines.length)throw Error('ข้อมูลจาก Meta อ่านไม่ครบ');
+ return {...next,sourceAccounts,sourceRange:{from:since,to:until}};
+}
+
 ;(()=>{
- let pool=[],busy=false;
- const status=(x)=>{$('metaStatus').textContent=x;};
- const freeze=v=>{busy=v;for(const id of ['metaOld','metaRead','metaAccount','metaFrom','metaTo'])$(id).disabled=v;};
+ let pool=[],busy=false,inputs=[];
+ const status=x=>{$('metaStatus').textContent=x;};
+ const freeze=v=>{busy=v;for(const id of ['metaOld','metaRead','metaSelectAll','metaFrom','metaTo'])$(id).disabled=v;for(const x of inputs)x.disabled=v;};
  async function read(path,params){
   const r=await fetch('/api/meta-product-report/'+path+(params?'?'+new URLSearchParams(params):''),{cache:'no-store',credentials:'same-origin',headers:{Accept:'application/json'}});
   const j=await r.json();if(!r.ok||!Array.isArray(j.data))throw Error(j.error||'ยังดึงรายงานไม่ได้');
   return j.data;
  }
+ const ids=()=>new Set(inputs.filter(x=>x.checked).map(x=>x.value));
  function period(){
-  let tz=pool.find(x=>x.id===$('metaAccount').value)?.timezone||'Asia/Bangkok';
-  let f;try{f=new Intl.DateTimeFormat('fr-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'});}catch{f=new Intl.DateTimeFormat('fr-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit',day:'2-digit'});}
-  const v=Object.fromEntries(f.formatToParts(new Date()).map(p=>[p.type,p.value]));
-  const t=Date.parse(v.year+'-'+v.month+'-'+v.day);
-  $('metaFrom').value=$('metaTo').value=new Date(t-86400000).toISOString().slice(0,10);
+  if($('metaFrom').value&&$('metaTo').value)return;
+  const v=Object.fromEntries(new Intl.DateTimeFormat('fr-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(p=>[p.type,p.value]));
+  $('metaFrom').value=$('metaTo').value=new Date(Date.parse(v.year+'-'+v.month+'-'+v.day)-86400000).toISOString().slice(0,10);
  }
- $('metaAccount').onchange=period;
+ function normalizeTimezone(t){try{return t?new Intl.DateTimeFormat('en',{timeZone:t}).resolvedOptions().timeZone:null;}catch{return null;}}
+ $('metaSelectAll').onclick=()=>{if(!busy)for(const input of inputs)input.checked=true;};
  $('metaOld').onclick=async()=>{
   if(busy)return;freeze(true);status('กำลังตรวจสิทธิ์จาก Meta…');
   try{
-   const rows=await read('accounts');
-   pool=rows.filter(x=>x.currency==='THB');$('metaFields').hidden=!pool.length;
+   const rows=await read('accounts'), previous=ids();
+   if(!previous.size)for(const x of state.ad?.sourceAccounts??[])previous.add(x.id);
+   pool=[...new Map(rows.filter(x=>x.currency==='THB'&&x.id).map(x=>[x.id,x])).values()];$('metaFields').hidden=!pool.length;
    const missing=['BU1-4','BU1-5','BU1-7'].filter(x=>!pool.some(p=>p.name===x));
-   $('metaAccount').replaceChildren(...pool.map(x=>new Option(x.name+' · '+x.id.slice(-4)+(x.timezone?' · '+x.timezone:''),x.id)));
+   inputs=[];$('metaAccount').replaceChildren(...pool.map(x=>{
+    const label=el('label');label.className='check';
+    const input=el('input');input.type='checkbox';input.value=x.id;input.checked=previous.has(x.id);inputs.push(input);
+    label.append(input,el('span',x.name+' · '+x.id.slice(-4)+(x.timezone?' · '+x.timezone:'')));return label;
+   }));
+   if(inputs.length===1)inputs[0].checked=true;
    if(pool.length)period();
    status('อ่านรายการบัญชีได้ '+pool.length+' บัญชี'+(missing.length?' · ยังไม่พบสิทธิ์หรือบัญชีสกุลบาทสำหรับ '+missing.join(', '):''));
   }catch(e){status(e.message);}finally{freeze(false);}
  };
- const q=x=>'"'+String(x).replaceAll('"','""')+'"';
  $('metaRead').onclick=async()=>{
-  if(busy)return;const account=$('metaAccount').value,since=$('metaFrom').value,until=$('metaTo').value;
-  if(!account||!since||!until||since>until||Date.parse(until)-Date.parse(since)>30*86400000){status('เลือกบัญชีและช่วงวันที่ไม่เกิน 31 วัน');return;}
-  if(state.ad&&!state.demo&&!confirm('แทนชุดค่าแอดที่แสดงอยู่ด้วยบัญชีนี้และช่วงวันที่ใหม่นี้หรือไม่?'))return;
-  freeze(true);status('กำลังดึงค่าแอด…');
+  if(busy)return;const checked=ids(), accounts=pool.filter(x=>checked.has(x.id)),since=$('metaFrom').value,until=$('metaTo').value;
+  if(!accounts.length||!since||!until||since>until||Date.parse(until)-Date.parse(since)>30*86400000){status('เลือกอย่างน้อย 1 บัญชีและช่วงวันที่ไม่เกิน 31 วัน');return;}
+  const zones=new Set(accounts.map(x=>normalizeTimezone(x.timezone)));
+  if(accounts.length>1&&(zones.size>1||zones.has(null))){status('บัญชีที่จะรวมต้องมีเขตเวลาเดียวกันและระบุเขตเวลาครบ เพื่อไม่ให้ยอดรายวันคลาดเคลื่อน');return;}
+  if(state.ad&&!state.demo&&!confirm('แทนชุดค่าแอดเดิมด้วยยอดรวมจากบัญชีที่เลือกและช่วงวันที่นี้หรือไม่? ออเดอร์จะไม่เปลี่ยน'))return;
+  freeze(true);status('กำลังดึงค่าแอดจาก '+accounts.length+' บัญชี…');
   try{
-   const rows=await read('insights',{account,since,until});
-   if(!rows.length){status('Meta ไม่ส่งแถวค่าแอดในช่วงนี้ ไม่เปลี่ยนรายงานเดิม');return;}
-   const next=importCSV('Date,Campaign ID,Campaign name,Amount spent (THB)\n'+rows.map(r=>[r.date,r.id,q(r.campaign),r.spend].join(',')).join('\n'),'ad');
-   if(next.skipped||next.count!==rows.length)throw Error('ไฟล์จาก Meta อ่านไม่ครบ');
+   const settled=[];
+   // The existing read endpoint allows at most two concurrent requests.
+   for(let i=0;i<accounts.length;i+=2){
+    settled.push(...await Promise.allSettled(accounts.slice(i,i+2).map(x=>read('insights',{account:x.id,since,until}))));
+   }
+   const failed=accounts.filter((x,i)=>settled[i].status==='rejected');
+   if(failed.length){
+    const error=settled.find(x=>x.status==='rejected').reason;
+    throw Error('ดึงไม่ครบ: '+failed.map(x=>x.name).join(', ')+' ('+(error?.message||'Meta ไม่ตอบกลับ')+')');
+   }
+   const next=combineMetaAccounts(accounts.map((account,i)=>({account,rows:settled[i].value})),since,until);
+   if(!next){status('Meta ไม่ส่งแถวค่าแอดจากบัญชีที่เลือกในช่วงนี้ ไม่เปลี่ยนรายงานเดิม');return;}
    if(state.demo)state={};
-   state.ad={...next,name:'Meta · '+pool.find(x=>x.id===account).name+' · '+since+' ถึง '+until,sourceRange:{from:since,to:until}};
+   state.ad={...next,name:'Meta · '+accounts.map(x=>x.name).join(' + ')+' · '+since+' ถึง '+until};
    dateReset();$('from').value=since;$('to').value=until;state.filters={from:since,to:until,vat:$('vat').checked};save();show();
    const spend=calc(next.data,null,since,until,false).spent;
-   status('ดึงค่าแอดสำเร็จ '+rows.length+' แถว · รวม '+cash(spend)+' ก่อน VAT');
+   status('รวม '+accounts.length+' บัญชี · '+cash(spend)+' ก่อน VAT · '+next.sourceAccounts.map(x=>x.name+': '+(x.count?cash(x.amount):'ไม่มีแถวค่าแอด')).join(' / '));
   }catch(e){status(e.message+' · ไม่เปลี่ยนรายงานเดิม');}finally{freeze(false);}
  };
 })();
@@ -391,7 +427,7 @@ function campaignKeywordTotal(ads,from,to,vat,query){
   useKeyword.onclick=total?()=>window.useKeywordShipping?.(total.keyword):null;
   if(total){
    useKeyword.textContent='ใช้ค่าแอดรวม «'+total.keyword+'» · '+cash(total.amount);
-   $('keywordInfo').textContent='รวม '+qty(total.groupCount)+' กลุ่มชื่อที่มีคำนี้ ในบัญชีหรือไฟล์และช่วงวันที่ที่เลือก (ไม่จำกัดเฉพาะชื่อซ้ำ)';
+   $('keywordInfo').textContent='รวม '+qty(total.groupCount)+' กลุ่มชื่อที่มีคำนี้ ในชุดบัญชีหรือไฟล์และช่วงวันที่ที่เลือก (ไม่จำกัดเฉพาะชื่อซ้ำ)';
   }else $('keywordInfo').textContent='';
   const weak=rows.some(x=>x.hasUnknownId);
   $('campaignInfo').textContent=!ads?'ดึงค่าแอดจาก Meta หรือเลือก CSV ค่าแอดก่อน':
