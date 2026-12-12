@@ -307,7 +307,7 @@ if(typeof module!=='undefined')module.exports={parseOrderTable,ordersView,safeOr
 
 
 function combineMetaAccounts(results,since,until){
- const keys=new Set(), lines=[], sourceAccounts=[];
+ const keys=new Set(), lines=[], sourceAccounts=[], campaignAccounts=Object.create(null);
  const q=x=>'"'+String(x).replaceAll('"','""')+'"';
  for(const {account,rows} of results){
   let amount=0;
@@ -316,14 +316,14 @@ function combineMetaAccounts(results,since,until){
    if(!/^\d+$/.test(id)||!d||d<since||d>until||!Number.isFinite(spend)||spend<0)throw Error('ข้อมูลค่าแอดไม่สมบูรณ์ใน '+account.name);
    const key=d+'|'+id;
    if(keys.has(key))throw Error('พบแคมเปญและวันที่ซ้ำในชุดค่าแอด จึงยังไม่รวมยอด');
-   keys.add(key);amount+=spend;lines.push([d,id,q(r.campaign??''),spend].join(','));
+   keys.add(key);campaignAccounts[id]=account.name;amount+=spend;lines.push([d,id,q(r.campaign??''),spend].join(','));
   }
   sourceAccounts.push({id:account.id,name:account.name,count:rows.length,amount});
  }
  if(!lines.length)return null;
  const next=importCSV('Date,Campaign ID,Campaign name,Amount spent (THB)\n'+lines.join('\n'),'ad');
  if(next.skipped||next.count!==lines.length)throw Error('ข้อมูลจาก Meta อ่านไม่ครบ');
- return {...next,sourceAccounts,sourceRange:{from:since,to:until}};
+ return {...next,sourceAccounts,campaignAccounts,sourceRange:{from:since,to:until}};
 }
 
 ;(()=>{
@@ -416,11 +416,38 @@ function campaignKeywordTotal(ads,from,to,vat,query){
  return {keyword,amount:matched.reduce((sum,g)=>sum+g.total,0),groupCount:matched.length};
 }
 
+function campaignPickedTotal(ads,from,to,vat,ids){
+ const selected=new Map();
+ for(const b of ads?.buckets??[]){
+  const c=b.campaign,id=c?.id;if(!id||!ids.has(id))continue;
+  const item=selected.get(id)??{id,name:c.label,account:ads.campaignAccounts?.[id]??'',amount:0};
+  item.amount+=calc(b.data,null,from,to,vat).spent;selected.set(id,item);
+ }
+ const items=[...selected.values()];
+ return {items,amount:items.reduce((sum,x)=>sum+x.amount,0)};
+}
+
 ;(()=>{
  const root=$('campaignMatches');
- const useKeyword=$('useKeywordTotal');
+ const useKeyword=$('useKeywordTotal'), pickedIds=new Set();
+ let previousAd;
+ function renderPicked(){
+  const p=campaignPickedTotal(state.ad,$('from').value,$('to').value,$('vat').checked,pickedIds);
+  $('pickedPanel').hidden=!p.items.length;
+  $('pickedInfo').textContent='เลือก '+qty(p.items.length)+' แคมเปญ · รวม '+cash(p.amount);
+  $('pickedList').replaceChildren(...p.items.map(it=>{
+   const li=el('li');const remove=el('button','เอาออก');remove.type='button';remove.className='secondary';remove.style.padding='2px 7px';
+   remove.setAttribute('aria-label','เอา '+it.name+' รหัส '+it.id+' ออก');
+   remove.onclick=()=>{pickedIds.delete(it.id);render();};
+   li.append(el('span',it.name+' · '+[it.account,it.id,cash(it.amount)].filter(Boolean).join(' · ')+' '),remove);return li;
+  }));
+  $('applyPicked').onclick=()=>{if(p.items.length)window.usePickedShipping?.(p.items.map(x=>x.id));};
+ }
+ $('clearPicked').onclick=()=>{pickedIds.clear();render();};
  function render(){
   const ads=state.ad,rows=campaignNameRows(ads,$('from').value,$('to').value,$('vat').checked,$('campaignQuery').value,$('campaignDupes').checked);
+  if(ads!==previousAd){pickedIds.clear();previousAd=ads;}
+  renderPicked();
   const total=campaignKeywordTotal(ads,$('from').value,$('to').value,$('vat').checked,$('campaignQuery').value);
   $('keywordPanel').hidden=!total;
   useKeyword.disabled=!total;
@@ -442,7 +469,19 @@ function campaignKeywordTotal(ads,from,to,vat,query){
     const assigned=[...it.products];
     const key=it.id?'id:'+it.id:'name:'+H(g.name);
     if(!assigned.length&&Object.hasOwn(state.campaignMap??{},key)&&state.campaignMap[key])assigned.push(state.campaignMap[key]);
-    ul.append(el('li',(it.id||'ไม่มีรหัสในไฟล์')+' · '+cash(it.amount)+(assigned.length?' · '+assigned.join(', '):'')));
+    const li=el('li'), account=ads.campaignAccounts?.[it.id];
+    const description=(it.id||'ไม่มีรหัสในไฟล์')+' · '+(account?account+' · ':'')+cash(it.amount)+(assigned.length?' · '+assigned.join(', '):'');
+    if(it.id){
+     const label=el('label');label.className='check';
+     const input=el('input');input.type='checkbox';input.dataset.pickId=it.id;input.checked=pickedIds.has(it.id);
+     input.onchange=()=>{
+      if(input.checked)pickedIds.add(it.id);else pickedIds.delete(it.id);
+      for(const peer of root.querySelectorAll('input[data-pick-id]'))if(peer.dataset.pickId===it.id)peer.checked=input.checked;
+      renderPicked();
+     };
+     label.append(input,el('span',description));li.append(label);
+    }else li.textContent=description;
+    ul.append(li);
    }
    const pick=el('button','ใช้ค่าแอดกลุ่มนี้');pick.type='button';pick.className='secondary';pick.onclick=()=>window.useCampaignShipping?.(g);d.append(ul,pick);return d;
   }));
@@ -474,12 +513,13 @@ function buildCostTotals({orders, sales, product, from, to, adDays, adSpend, ads
  salesVat.onchange=()=>{state.salesVat=salesVat.checked;save();render();};
  const groupID=x=>'name:'+H(x.name.normalize('NFKC'));
  const signature=()=>JSON.stringify([state.ad?.name??null,Object.keys(state.ad?.data??{}).sort(),state.ad?.count??null]);
- let chosen='', origin='', savedKeyword='';
+ let chosen='', origin='', savedKeyword='', activePickIds=new Set(), pickSource;
  const cashx=v=>v==null?'—':cash(v);
  function render(){
   const from=$('from').value,to=$('to').value,vat=$('vat').checked;
   const product=$('productSelect').value,g=productView(state.ad,state.sales,state.campaignMap??{}).groups.get(product);
   const ads=state.ad;
+  if(pickSource!==ads){activePickIds.clear();if(chosen==='picked')chosen='';pickSource=ads;}
   if(origin!==signature()){chosen='';savedKeyword='';origin=signature();}
   const metaRange=ads?.sourceRange??(/^(Meta · .* · )(\d{4}-\d{2}-\d{2}) ถึง (\d{4}-\d{2}-\d{2})$/.test(ads?.name??'')?{from:ads.name.match(/\d{4}-\d{2}-\d{2} ถึง \d{4}-\d{2}-\d{2}$/)[0].slice(0,10),to:ads.name.slice(-10)}:null);
   const choices=new Map();
@@ -492,6 +532,10 @@ function buildCostTotals({orders, sales, product, from, to, adDays, adSpend, ads
    if(all.ca||metaRange)choices.set('all',{label:'ค่าแอดทั้งหมดในชุดที่โหลด',amount:all.spent,days:Object.keys(ads.data)});
    const keyword=campaignKeywordTotal(ads,from,to,vat,savedKeyword);
    if(keyword)choices.set('keyword',{label:'รวม «'+keyword.keyword+'» ('+qty(keyword.groupCount)+' กลุ่มชื่อ)',amount:keyword.amount,days:Object.keys(ads.data)});
+   if(activePickIds.size){
+    const pick=campaignPickedTotal(ads,from,to,vat,activePickIds);
+    if(pick.items.length)choices.set('picked',{label:'รวม '+qty(pick.items.length)+' แคมเปญที่เลือก',detail:pick.items.map(x=>x.name+(x.account?' ('+x.account+')':'')).join(' + '),amount:pick.amount,days:Object.keys(ads.data)});
+   }
    for(const hit of campaignNameRows(ads,from,to,vat,'',false)){
     choices.set(groupID(hit),{label:hit.name,amount:hit.total,days:Object.keys(ads.data)});
    }
@@ -506,7 +550,7 @@ function buildCostTotals({orders, sales, product, from, to, adDays, adSpend, ads
   const vals=[['ออเดอร์ชำระแล้ว',data.countPaid==null?'—':qty(data.countPaid)],['ยอดชำระแล้ว',cashx(data.revenue)],...(salesVat.checked?[['VAT ขาย (ยอดชำระ × 7/107)',cashx(data.outputVat)],['ยอดขายไม่รวม VAT',cashx(data.netSales)]]:[]),['ค่าส่ง (18 บาท/ออเดอร์)',cashx(data.shipping)],['เหลือก่อนหักค่าแอด',cashx(data.pre)],['ค่าแอดที่เลือก',cashx(src?.amount)],['เหลือหลัง VAT ขาย ค่าส่ง และค่าแอด',cashx(data.post)],['ต้นทุนสินค้ารวม',cashx(tiers.total)],['เหลือหลังหักต้นทุนสินค้า',cashx(margin)]];
   $('costCards').replaceChildren(...vals.map(([n,v])=>{const c=el('article');c.className='card';c.append(el('span',n),el('strong',v));return c;}));
   const label=product?$('productSelect').selectedOptions[0]?.textContent:'รวมสินค้าที่แสดง';
-  $('costScope').textContent='ออเดอร์: '+label+' · '+(src?'ค่าแอด: '+src.label+(vat?' (รวม VAT ตามที่เลือก)':''):'เลือกยอดค่าแอดที่ตรงกับออเดอร์ก่อน')+((chosen.startsWith('name:')||chosen==='keyword')&&!product?' · กำลังหักค่าแอดที่เลือกจากออเดอร์ทุกสินค้าที่แสดง':'')+(data.unknownPaidAmount?' · ออเดอร์ชำระแล้วบางรายการไม่มียอดเงิน':'')+(src&&!data.sufficient?' · ค่าแอดไม่ครอบคลุมวันของออเดอร์ที่ชำระแล้ว จึงยังไม่สรุปยอดหลังหัก':'')+((chosen==='all'&&product)?' · ระวัง: นี่คือค่าแอดทั้งหมด แต่กำลังดูออเดอร์เฉพาะสินค้า':'');
+  $('costScope').textContent='ออเดอร์: '+label+' · '+(src?'ค่าแอด: '+src.label+(src.detail?' · '+src.detail:'')+(vat?' (รวม VAT ตามที่เลือก)':''):'เลือกยอดค่าแอดที่ตรงกับออเดอร์ก่อน')+((chosen.startsWith('name:')||chosen==='keyword'||chosen==='picked')&&!product?' · กำลังหักค่าแอดที่เลือกจากออเดอร์ทุกสินค้าที่แสดง':'')+(data.unknownPaidAmount?' · ออเดอร์ชำระแล้วบางรายการไม่มียอดเงิน':'')+(src&&!data.sufficient?' · ค่าแอดไม่ครอบคลุมวันของออเดอร์ที่ชำระแล้ว จึงยังไม่สรุปยอดหลังหัก':'')+((chosen==='all'&&product)?' · ระวัง: นี่คือค่าแอดทั้งหมด แต่กำลังดูออเดอร์เฉพาะสินค้า':'');
  }
  window.renderShippingSummary=render;
  function showSelection(){
@@ -514,6 +558,7 @@ function buildCostTotals({orders, sales, product, from, to, adDays, adSpend, ads
  }
  window.useCampaignShipping=g=>{origin=signature();chosen=groupID(g);showSelection();};
  window.useKeywordShipping=keyword=>{origin=signature();savedKeyword=keyword;chosen='keyword';showSelection();};
+ window.usePickedShipping=ids=>{origin=signature();pickSource=state.ad;activePickIds=new Set(ids);chosen='picked';showSelection();};
  choice.onchange=()=>{chosen=choice.value;origin=signature();render();};
  render();
 })();
