@@ -103,6 +103,60 @@ dateReset();if(state.filters){$('from').value=state.filters.from;$('to').value=s
 
 ;
 'use strict';
+
+const MetaMonths={'มค':1,'กพ':2,'มีค':3,'เมย':4,'พค':5,'มิย':6,'กค':7,'สค':8,'กย':9,'ตค':10,'พย':11,'ธค':12,
+ 'มกราคม':1,'กุมภาพันธ์':2,'มีนาคม':3,'เมษายน':4,'พฤษภาคม':5,'มิถุนายน':6,'กรกฎาคม':7,'สิงหาคม':8,'กันยายน':9,'ตุลาคม':10,'พฤศจิกายน':11,'ธันวาคม':12};
+function pastedDay(raw) {
+ const v=String(raw??'').trim();
+ const plain=day(v)||day(v.match(/^\d{1,2}\/\d{1,2}\/\d{4}/)?.[0]);
+ if(plain)return plain;
+ const a=v.match(/^(\d{1,2})\s+([ก-๙.]+)\s+(\d{4})(?:\s|$)/);
+ return a&&MetaMonths[a[2].replaceAll('.','')]?day(a[3]+'-'+MetaMonths[a[2].replaceAll('.','')]+'-'+a[1]):'';
+}
+function metaPaste(raw,product,allowRows,structured){
+ let rows=structured?.length?structured:readCSV(raw);
+ if(rows.every(r=>r.length===1))rows=rows.map(r=>r[0].trim().split(/\s{2,}|\s*\|\s*/));
+ if(rows.length>15000)throw Error('กรุณาแบ่งวางครั้งละไม่เกิน 15,000 แถว');
+ const Q=v=>'"'+String(v??'').replaceAll('"','""')+'"';
+ const headers={
+ id:['order id','order number','เลขออเดอร์','รหัสออเดอร์','หมายเลขคำสั่งซื้อ','เลขที่คำสั่งซื้อ','id คำสั่งซื้อ'],
+ d:['created time','date','date created','created at','order date','วันที่','วันที่สร้าง','เวลาที่สร้าง','วันเวลาที่สร้าง','วันที่สั่งซื้อ','วัน เวลา ที่สร้าง'],
+ p:['product','product name','สินค้า','ชื่อสินค้า'],
+ s:['status','payment status','order status','สถานะ','สถานะชำระเงิน','สถานะคำสั่งซื้อ','สถานะการชำระเงิน','สถานะการสั่งซื้อ'],
+ a:['total','total amount','order amount','order total','paid amount','amount','ยอดรวม','ยอดออเดอร์','ยอดชำระ','จำนวนเงิน','ยอดเงิน','ยอดรวมคำสั่งซื้อ'],
+ q:['quantity','qty','จำนวน','จำนวนสินค้า']
+ };
+ const exact=(x,opts)=>opts.includes(H(x));
+ const hIndex=rows.findIndex(r=>r.filter((x)=>Object.values(headers).some(opts=>exact(x,opts))).length>=2);
+ const labels=hIndex>=0?rows[hIndex]:[];
+ const i=Object.fromEntries(Object.entries(headers).map(([k,opts])=>[k,labels.findIndex(x=>exact(x,opts))]));
+ if(hIndex>=0)rows=rows.slice(hIndex+1);
+ const out=[];let skipped=0,missingId=0,missingMoney=0,hasData=0;
+ function stateCell(r){
+  return r.flatMap(x=>String(x).split(/\n/)).find(x=>/^(?:ชำระเงินแล้ว|ชำระแล้ว|จ่ายแล้ว|ยังไม่ได้ชำระเงิน|ยังไม่ชำระเงิน|รอชำระเงิน|รอชำระ|ยกเลิกแล้ว|ยกเลิก|คืนเงินแล้ว|คืนเงิน|จัดส่งแล้ว|รอจัดส่ง|รอดำเนินการ|ไม่สมบูรณ์|paid|unpaid|cancelled|refunded)$/i.test(x.trim()))??'';
+ }
+ for(const r of rows){
+  if(!r.some(x=>x.trim()))continue;
+  const d=(i.d>=0?pastedDay(r[i.d]):'')||r.map(pastedDay).find(Boolean);
+  if(!d){skipped++;continue;}
+  hasData++;
+  const field=(k)=>String(r[i[k]]??'').trim();
+  const inlineId=r.map(x=>String(x).match(/(?:หมายเลขคำสั่งซื้อ|เลขออเดอร์|order\s*(?:id|number))\s*[:#]?\s*([a-z0-9-]{3,})/i)?.[1]).find(Boolean);
+  let id=field('id').replace(/^#/,'')||inlineId;if(id&&!/^[a-z0-9][a-z0-9_-]{1,119}$/i.test(id))id='';
+  if(!id){missingId++;if(!allowRows){skipped++;continue;}id='clipboard-row-'+hasData;}
+  const p=field('p')||product.trim();if(!p){skipped++;continue;}
+  const rawMoney=field('a')||r.find(x=>/^฿\s*[\d,]+(?:\.\d{1,2})?$/.test(x.trim()))||'';
+  const a=rawMoney.replace(/บาท|\bTHB\b/gi,'').trim();
+  const money=Number.isFinite(num(a))&&num(a)>=0?a:'';
+  if(!money)missingMoney++;
+  out.push([id,d,p,field('s')||stateCell(r),money,field('q')].map(Q).join(','));
+ }
+ if(!out.length){if(missingId&&!allowRows)throw Error('ตารางที่วางไม่มีเลขออเดอร์ ให้ติ๊กยืนยันว่า 1 แถวคือ 1 ออเดอร์ หรือคัดคอลัมน์เลขออเดอร์เพิ่ม');
+ if(hasData&&!product.trim()&&i.p<0)throw Error('กรอกชื่อสินค้าของตารางนี้ก่อน');
+ throw Error('ยังแยกแถวออเดอร์ไม่ได้ ลองเลือกทั้งตารางรวมหัวคอลัมน์แล้วคัดลอกอีกครั้ง');}
+ return {csv:'Order ID,Date,Product,Payment Status,Total,Quantity\n'+out.join('\n')+'\n',rows:out.length,skipped,missingId,missingMoney};
+}
+
 function parseOrderTable(raw,fallback=''){
  const rows=readCSV(raw);
  if(!rows.length)throw Error('ไม่พบข้อมูลออเดอร์');
@@ -126,9 +180,9 @@ function parseOrderTable(raw,fallback=''){
  }
  for(const r of rows){
   const id=String(r[idx.id]??'').trim(), d=day(r[idx.d]);
-  const label=String(r[idx.p]??'').trim()||fallback.trim(), amount=num(String(r[idx.x]??'').replace(/บาท|\bTHB\b/gi,''));
+  const label=String(r[idx.p]??'').trim()||fallback.trim(), money=String(r[idx.x]??'').replace(/บาท|\bTHB\b/gi,'').trim(), amount=money?num(money):null;
   const q=idx.q<0||!r[idx.q]?.trim()?null:num(r[idx.q]);
-  if(!id||id.length>120||!d||!label||label.length>120||!Number.isFinite(amount)||amount<0||(q!==null&&(!Number.isInteger(q)||q<1))){skipped++;continue;}
+  if(!id||id.length>120||!d||!label||label.length>120||(amount!==null&&(!Number.isFinite(amount)||amount<0))||(q!==null&&(!Number.isInteger(q)||q<1))){skipped++;continue;}
   const key='p:'+H(label), status=classify(r[idx.s]??'',r[idx.state]??'');
   const o={d,label,key,amount,q,status};
   if(byId.has(id)){
@@ -145,10 +199,10 @@ function ordersView(rows,adGroups,from,to,vat,selected=''){
  const bins=new Map();
  for(const x of rows??[]){
   if((selected&&selected!==x.key)||(from&&x.d<from)||(to&&x.d>to))continue;
-  const p=bins.get(x.key)??{key:x.key,label:x.label,total:0,units:0,missingUnits:0,paid:0,pending:0,cancel:0,unknown:0,revenue:0,days:new Set()};
+  const p=bins.get(x.key)??{key:x.key,label:x.label,total:0,units:0,missingUnits:0,paid:0,pending:0,cancel:0,unknown:0,revenue:0,unknownPaidTotal:0,days:new Set()};
   bins.set(x.key,p);
   p.total++;p[x.status]++;p.units+=x.q??0;p.missingUnits+=x.q==null;
-  p.revenue+=x.status==='paid'?x.amount:0;
+  if(x.status==='paid'){if(x.amount==null)p.unknownPaidTotal++;else p.revenue+=x.amount;}
   p.days.add(x.d);
  }
  for(const p of bins.values()){
@@ -168,7 +222,7 @@ if(typeof module!=='undefined')module.exports={parseOrderTable,ordersView,safeOr
  let snapshot=[];
  const headers=['สินค้า','ออเดอร์','ชิ้น','ชำระแล้ว','รอชำระ','ยกเลิก / คืน','ไม่ทราบสถานะ','ยอดออเดอร์ชำระแล้ว','ค่าแอด','ค่าแอดต่อออเดอร์ชำระแล้ว'];
  const template='เลขออเดอร์,วันที่สร้าง,สินค้า,สถานะชำระเงิน,ยอดออเดอร์,จำนวน\n';
- const allCols=r=>[r.label,r.total,r.missingUnits?null:r.units,r.paid,r.pending,r.cancel,r.unknown,r.revenue.toFixed(2),r.spend?.toFixed(2),r.cpa?.toFixed(2)];
+ const allCols=r=>[r.label,r.total,r.missingUnits?null:r.units,r.paid,r.pending,r.cancel,r.unknown,r.unknownPaidTotal?null:r.revenue.toFixed(2),r.spend?.toFixed(2),r.cpa?.toFixed(2)];
  const showNum=(x,money)=>x==null?'—':money?cash(Number(x)):qty(Number(x));
  function display(){
   const entry=state.orders,s=entry?.model;
@@ -176,7 +230,7 @@ if(typeof module!=='undefined')module.exports={parseOrderTable,ordersView,safeOr
   snapshot=ordersView(s?.data,groups,$('from').value,$('to').value,$('vat').checked,$('productSelect').value);
   $('orderSummary').replaceChildren(...snapshot.map(r=>{const row=el('tr');row.append(...allCols(r).map((x,i)=>el('td',i===0?x:showNum(x,i>=7))));return row;}));
   $('orderExport').disabled=!snapshot.length;
-  const alert=[entry?.demo?'ข้อมูลตัวอย่าง ไม่ใช่ยอดจริง':'',s&&entry.name,s&&s.data.length+' ออเดอร์ที่อ่านได้',s&&s.skipped?s.skipped+' แถวอ่านไม่ได้':'',s&&s.duplicates?s.duplicates+' แถวซ้ำไม่นับเพิ่ม':'',s&&s.conflicts?s.conflicts+' ออเดอร์ข้อมูลขัดกัน ไม่นับ':'',s&&!snapshot.length?'ไม่พบออเดอร์ในตัวกรองนี้':''].filter(Boolean);
+  const alert=[entry?.paste?.withoutId?'แถวที่ไม่มีเลขออเดอร์ตรวจซ้ำไม่ได้':'',entry?.paste?.missingMoney?'ยอดจะแสดง — ถ้ามีออเดอร์ชำระแล้วแต่ไม่ทราบจำนวนเงิน':'',entry?.demo?'ข้อมูลตัวอย่าง ไม่ใช่ยอดจริง':'',s&&entry.name,s&&s.data.length+' ออเดอร์ที่อ่านได้',s&&s.skipped?s.skipped+' แถวอ่านไม่ได้':'',s&&s.duplicates?s.duplicates+' แถวซ้ำไม่นับเพิ่ม':'',s&&s.conflicts?s.conflicts+' ออเดอร์ข้อมูลขัดกัน ไม่นับ':'',s&&!snapshot.length?'ไม่พบออเดอร์ในตัวกรองนี้':''].filter(Boolean);
   $('orderStatus').textContent=alert.join(' · ')||'ยังไม่มีไฟล์ออเดอร์';
  }
  window.renderOrderSheet=display;
@@ -187,6 +241,31 @@ if(typeof module!=='undefined')module.exports={parseOrderTable,ordersView,safeOr
  }
  const explain=e=>{$('orderStatus').textContent=e.message+' · ยังไม่เปลี่ยนตารางเดิม';};
  $('orderFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{if(f.size>12*1024*1024)throw Error('ไฟล์เกิน 12 MB กรุณาแบ่งช่วงวันที่');let raw=await f.text();if(raw.includes('\uFFFD'))raw=new TextDecoder('windows-874').decode(await f.arrayBuffer());if(state.orders&&!state.orders.demo&&!confirm('แทนตารางออเดอร์เดิมด้วยไฟล์นี้หรือไม่?'))return;put(raw,f.name);}catch(e){explain(e);}finally{$('orderFile').value='';}};
+
+ let clipboardRows=null;
+ $('quickOrders').addEventListener('input',()=>{clipboardRows=null;});
+ $('quickOrders').addEventListener('paste',e=>{
+   const payload=e.clipboardData?.getData('text/html'),plain=e.clipboardData?.getData('text/plain');
+   if(!payload||payload.length>3e6)return;
+   const template=document.createElement('template');template.innerHTML=payload;
+   const tr=[...template.content.querySelectorAll('tr,[role=row]')];
+   const rows=tr.map(r=>[...r.querySelectorAll(':scope > td,:scope > th,:scope > [role=cell],:scope > [role=columnheader],:scope > [role=gridcell]')].map(c=>c.textContent.trim())).filter(x=>x.length>=2);
+   if(rows.length){e.preventDefault();$('quickOrders').value=plain||rows.map(r=>r.join('\t')).join('\n');clipboardRows=rows;}
+ });
+ $('quickImport').onclick=()=>{
+  try{
+   const v=$('quickOrders').value;if(!v.trim()&&!clipboardRows?.length)throw Error('วางตารางออเดอร์ก่อน');
+   if(v.length>3e6)throw Error('ตารางใหญ่เกินไป กรุณาวางทีละช่วง');
+   const q=metaPaste(v,$('orderDefault').value,$('quickAllowRows').checked,clipboardRows);
+   const regular=state.orders&&!state.orders.demo;
+   if(regular&&!confirm('ใช้ตารางที่วางแทนชุดออเดอร์เดิมหรือไม่? ค่าแอดจะไม่เปลี่ยน'))return;
+   put(q.csv,'วางจาก Business Suite');
+   state.orders.paste={withoutId:q.missingId,missingMoney:q.missingMoney,skipped:q.skipped};save();show();
+   $('quickResult').textContent='อ่านได้ '+state.orders.model.data.length+' แถว'+(q.skipped?' · ข้าม '+q.skipped+' แถว':'')+(q.missingMoney?' · '+q.missingMoney+' แถวไม่มียอดเงิน ไม่ใส่เป็นศูนย์':'')+(q.missingId?' · ตรวจเลขซ้ำไม่ได้ในแถวที่ไม่มีเลข':'');
+   $('quickOrders').value='';clipboardRows=null;
+  }catch(e){$('quickResult').textContent=e.message+' · ยังไม่เปลี่ยนตารางเดิม';}
+ };
+
  $('orderPasteGo').onclick=()=>{const raw=$('orderPaste').value;if(state.orders&&!state.orders.demo&&!confirm('แทนตารางออเดอร์เดิมหรือไม่?'))return;try{put(raw,'ตารางที่วางจาก Excel');$('orderPaste').value='';}catch(e){explain(e);}};
  $('orderSample').onclick=()=>{if((state.ad||state.sales||state.orders)&&!state.demo&&!(state.orders?.demo&&!state.ad&&!state.sales)&&!confirm('แทนข้อมูลที่เปิดอยู่ด้วยตัวอย่างหรือไม่?'))return;state={};$('sample').click();if(!state.demo)return;try{put(template+'A01,2026-12-01,โมบายหัวใจ,ชำระเงินแล้ว,199,1\nA02,2026-12-02,โมบายหัวใจ,รอชำระเงิน,199,1\nA03,2026-12-03,โคมไฟสวน,ชำระแล้ว,398,2\nA04,2026-12-03,โคมไฟสวน,คืนเงินแล้ว,199,1\n','ตัวอย่างออเดอร์',true);}catch(e){explain(e);}};
  $('orderTemplate').onclick=()=>csv('แม่แบบออเดอร์.csv',template);
