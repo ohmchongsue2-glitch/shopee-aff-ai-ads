@@ -4,7 +4,7 @@
 <section class="panel" id="metaLive"><h2>ดึงค่าแอดจาก Meta</h2>
 <p class="muted">ใช้การเชื่อมเดิมแบบอ่านอย่างเดียว ไม่เปลี่ยนบัญชีหลัก แอด หรืองบ</p>
 <button id="metaOld" type="button">โหลดบัญชี Meta ที่เชื่อมไว้</button>
-<div id="metaFields" hidden><div class="controls"><label>บัญชีโฆษณา<select id="metaAccount"></select></label><label>ตั้งแต่<input type="date" id="metaFrom"></label><label>ถึง<input type="date" id="metaTo"></label><button id="metaRead" type="button">ดึงค่าแอด</button></div></div>
+<div id="metaFields" hidden><fieldset style="margin:12px 0;border:1px solid #dbe5f1;border-radius:9px"><legend>บัญชีโฆษณาที่จะรวม</legend><div id="metaAccount" class="controls"></div><button id="metaSelectAll" class="secondary" type="button">เลือกทุกบัญชี</button></fieldset><div class="controls"><label>ตั้งแต่<input type="date" id="metaFrom"></label><label>ถึง<input type="date" id="metaTo"></label><button id="metaRead" type="button">ดึงค่าแอดบัญชีที่เลือก</button></div></div>
 <p class="status muted" id="metaStatus" aria-live="polite">รองรับ BU1-4, BU1-5 และ BU1-7 ที่โทเค็นเดิมมีสิทธิ์</p></section><section class="panel"><h2>ใส่ข้อมูลสองฝั่ง</h2><div class="controls">
 <label class="file">เลือก CSV ค่าแอด Meta<input id="adFile" type="file" accept=".csv,text/csv"></label><label class="file">เลือก CSV ยอดขายจริง<input id="salesFile" type="file" accept=".csv,text/csv"></label>
 <button class="secondary" id="sample">ลองข้อมูลตัวอย่าง</button><button class="secondary" id="reset">ล้างข้อมูล</button></div>
@@ -50,4 +50,4 @@
 </section>
 <section class="panel"><h2>เทียบรายวัน</h2><p class="key"><b>ค่าแอด</b><b>ยอดรับจริง</b></p><div class="chart" id="chart"></div><p class="muted" id="chartHint"></p></section>
 <section class="panel"><h2>ตัวเลขรายวัน</h2><div class="scroll"><table><thead><tr><th>วันที่</th><th>ค่าแอด</th><th>ยอดรับจริง</th><th>ออเดอร์จ่ายแล้ว</th><th>ยอดขาย ÷ ค่าแอด</th></tr></thead><tbody id="rows"></tbody></table></div><p class="muted">อัตรายอดขาย ÷ ค่าแอดใช้ยอดรวมตามช่วง ไม่ใช่ยอดที่ Meta ระบุว่ามาจากโฆษณา ค่าแอดต่อออเดอร์ใช้ยอดรวมเช่นกัน ส่วนต่างยังไม่หักต้นทุนสินค้า ค่าส่ง หรือค่าธรรมเนียม</p></section>
-<p class="muted" style="margin-top:12px">ไฟล์ CSV และรายงานที่โหลดอยู่ในเบราว์เซอร์เครื่องนี้ ค่าแอดจาก Meta ดึงเมื่อกดปุ่ม ไม่ดึงเบื้องหลัง</p></main><script src="/report-board.js?v=campaign-keyword-total"></script></html>
+<p class="muted" style="margin-top:12px">ไฟล์ CSV และรายงานที่โหลดอยู่ในเบราว์เซอร์เครื่องนี้ ค่าแอดจาก Meta ดึงเมื่อกดปุ่ม ไม่ดึงเบื้องหลัง</p></main><script src="/report-board.js?v=multi-meta-accounts"></script></html>
