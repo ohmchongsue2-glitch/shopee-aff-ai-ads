@@ -1,0 +1,243 @@
+'use strict';
+const H=(v)=>v.replace(/^\uFEFF/,'').trim().toLowerCase().replace(/[\s_]+/g,' ');
+const metrics={ad:[['amount spent (thb)','amount spent','spend','ค่าแอด','จำนวนเงินที่ใช้จ่าย (thb)','จำนวนเงินที่ใช้จ่าย','ยอดใช้จ่าย']],sales:[['net sales','net revenue','ยอดรับจริง','ยอดขายสุทธิ'],['paid orders','settled orders','ออเดอร์จ่ายแล้ว','ออเดอร์รับเงินจริง']]};
+const dates=['date','day','reporting starts','วันที่','วัน','การรายงานเริ่มต้น','วันที่เริ่มรายงาน'];
+function readCSV(input){
+ const t=input.replace(/^\uFEFF/,'');const first=t.split(/\r?\n/).find(x=>x.trim())??'';const sep=first.includes('\t')?'\t':first.includes(',')?',':';';
+ let inQuote=false, field='', row=[], rows=[];
+ for(let i=0;i<t.length;i++){const c=t[i];if(c==='"'){if(inQuote&&t[i+1]==='"'){field+='"';i++;}else inQuote=!inQuote;}else if(!inQuote&&(c===sep||c==='\n'||c==='\r')){row.push(field);field='';if(c!==sep){if(row.some(x=>x.trim()))rows.push(row);row=[];if(c==='\r'&&t[i+1]==='\n')i++;}}else field+=c;}
+ if(inQuote)throw Error('พบเครื่องหมายคำพูดไม่ครบใน CSV');row.push(field);if(row.some(x=>x.trim()))rows.push(row);return rows;
+}
+function day(v){v=String(v??'').trim();let m=v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T].*)?$/),y,b,d;
+ if(m){[,y,b,d]=m;}else{m=v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);if(!m)return '';[,d,b,y]=m;}
+ y=+y;if(y>2400)y-=543;const dt=new Date(Date.UTC(y,+b-1,+d));return dt.getUTCFullYear()===y&&dt.getUTCMonth()+1===+b&&dt.getUTCDate()===+d?dt.toISOString().slice(0,10):'';
+}
+function num(v){const s=String(v??'').trim().replace(/[,฿\s]/g,'');return /^-?\d+(\.\d+)?$/.test(s)&&Number.isFinite(+s)?+s:NaN;}
+function importCSV(t,kind){
+ const rows=readCSV(t);if(!rows.length)throw Error('ไฟล์ว่าง');const h=rows.shift().map(H), index=(keys)=>h.findIndex(x=>keys.includes(x));const k=index(dates), values=metrics[kind].map(index);
+ if(k<0||values.some(x=>x<0))throw Error(kind==='ad'?'ต้องมีคอลัมน์วันที่ และ Amount spent (THB) หรือ ค่าแอด':'ต้องมีคอลัมน์วันที่, ยอดรับจริง, ออเดอร์จ่ายแล้ว');
+ const end=index(['reporting ends','การรายงานสิ้นสุด','วันที่สิ้นสุดรายงาน']),cur=index(['currency','account currency','สกุลเงิน']);
+ if(kind==='ad'&&h.some(x=>/^(amount spent|จำนวนเงินที่ใช้จ่าย) \((?!thb\))/.test(x)))throw Error('รองรับเฉพาะบาทไทย (THB)');
+ const data=Object.create(null), buckets=Object.create(null);let skipped=0, count=0;
+ const prod=index(['product','product name','สินค้า','ชื่อสินค้า']), camp=index(['campaign name','campaign','ชื่อแคมเปญ','แคมเปญ']), campID=index(['campaign id','id แคมเปญ','รหัสแคมเปญ']);
+ for(const r of rows){const d=day(r[k]);if(!d&&(/^(total|all|รวม|ทั้งหมด|ยอดรวม)(\s|$)/i.test((r[k]??'').trim())||r.some(x=>/^total( results)?$/i.test(x.trim())))){skipped++;continue;}
+ if(kind==='ad'&&cur>=0&&r[cur]?.trim()&&!['thb','บาท','฿'].includes(H(r[cur])))throw Error('รองรับเฉพาะบาทไทย (THB)');
+ if(kind==='ad'&&end>=0&&day(r[end])&&day(r[end])!==d)throw Error('รายงาน Meta ต้องแยกรายวัน: วันเริ่มและวันสิ้นสุดต้องตรงกัน');
+ const ns=values.map(i=>num(r[i]));if(!d||ns.some(x=>!Number.isFinite(x))||(kind==='ad'&&ns[0]<0)||(kind==='sales'&&(!Number.isInteger(ns[1])||ns[1]<0))){skipped++;continue;}
+ const a=data[d]??(data[d]=[0,0]);a[0]+=ns[0];a[1]+=ns[1]??0;count++;
+ const product=String(r[prod]??'').trim(), name=String(r[camp]??'').trim(), id=String(r[campID]??'').trim();
+ const campaign=kind==='ad'&&!product&&(id||name)?{key:id?'id:'+id:'name:'+H(name),label:name||id,id}:null;
+ const key=JSON.stringify(product?['product',H(product)]:campaign?['campaign',campaign.key]:['none']);
+ const b=buckets[key]??(buckets[key]={product,campaign,data:Object.create(null)});const t=b.data[d]??(b.data[d]=[0,0]);t[0]+=ns[0];t[1]+=ns[1]??0;
+ }
+ if(!count)throw Error('ไม่มีแถวที่อ่านได้ ใช้วันที่ YYYY-MM-DD หรือ DD/MM/YYYY และตัวเลขตามแม่แบบ');return {data,count,skipped,buckets:Object.values(buckets)};
+}
+function calc(a,s,from,to,vat){
+ const dates=[...new Set([...Object.keys(a??{}),...Object.keys(s??{})])].filter(d=>(!from||d>=from)&&(!to||d<=to)).sort();let spent=0,revenue=0,orders=0,ca=0,cs=0;
+ const daily=dates.map(d=>{const aa=a?.[d],ss=s?.[d],x=aa?aa[0]*(vat?1.07:1):null,y=ss?ss[0]:null,z=ss?ss[1]:null;
+ if(aa){ca++;spent+=x;}if(ss){cs++;revenue+=y;orders+=z;}return {d,x,y,z};});
+ return {daily,ca,cs,spent,revenue,orders,comparable:ca>0&&ca===cs&&ca===dates.length};
+}
+function productView(ad,sales,map){
+ const groups=new Map(), campaigns=new Map();
+ for(const [k,src] of [['ad',ad],['sales',sales]]) if(src){
+  for(const b of src.buckets??[{data:src.data}]){
+   const c=b.campaign;if(c)campaigns.set(c.key,c);
+   const label=b.product||(c&&Object.hasOwn(map,c.key)?map[c.key]:'')||'';
+   const key=label?'p:'+H(label):'unassigned';
+   const g=groups.get(key)??{label:label||'ยังไม่ระบุสินค้า'};
+   groups.set(key,g);
+   const side=g[k]??(g[k]=Object.create(null));
+   for(const [d,vals] of Object.entries(b.data??{})){
+    const t=side[d]??(side[d]=[0,0]);t[0]+=vals[0];t[1]+=vals[1];
+   }
+  }
+ }
+ return {groups,campaigns};
+}
+if(typeof module!=='undefined')module.exports={readCSV,day,num,importCSV,calc,productView};
+
+;
+'use strict';
+const $=id=>document.getElementById(id), cash=n=>n==null?'—':new Intl.NumberFormat('th-TH',{style:'currency',currency:'THB',maximumFractionDigits:2}).format(n), qty=n=>n==null?'—':n.toLocaleString('th-TH'), ratio=(a,b)=>a!=null&&b>0?(a/b).toFixed(2)+'×':'—';
+const adT='Date,Campaign ID,Campaign name,Amount spent (THB)\n2026-12-01,101,โมบายหัวใจ แคมเปญ A,480\n2026-12-02,101,โมบายหัวใจ แคมเปญ A,520\n2026-12-03,102,โคมไฟสวน แคมเปญ B,600\n', salesT='Date,Product,Net sales,Paid orders\n2026-12-01,โมบายหัวใจ,1890,8\n2026-12-02,โมบายหัวใจ,2190,9\n2026-12-03,โคมไฟสวน,1990,8\n';
+const key='ohm-meta-sales-v1';let state={};try{state=JSON.parse(localStorage.getItem(key))??{};}catch{}
+const save=()=>{try{localStorage.setItem(key,JSON.stringify(state));}catch{$('notice').textContent='เบราว์เซอร์ไม่สามารถบันทึกข้อมูลไว้หลังปิดหน้า';}};
+function el(tag,value){const node=document.createElement(tag);if(value!=null)node.textContent=value;return node;}
+function show(){
+ $('demo').hidden=!state.demo;$('sources').textContent=['ad','sales'].filter(k=>state[k]).map(k=>(k==='ad'?'แอด: ':'ยอดขาย: ')+state[k].name+' ('+state[k].count+' แถว'+(state[k].skipped?', ข้าม '+state[k].skipped+' แถว':'')+')').join('  ·  ')||'ยังไม่มีไฟล์จริง';
+ const from=$('from').value,to=$('to').value;
+ const vat=$('vat').checked, map=state.campaignMap??{}, view=productView(state.ad,state.sales,map), selector=$('productSelect');
+ for(const o of state.orders?.model?.data??[]){if(!view.groups.has(o.key))view.groups.set(o.key,{label:o.label});}
+ const productList=[...view.groups].sort((a,b)=>a[0]==='unassigned'?1:b[0]==='unassigned'?-1:a[1].label.localeCompare(b[1].label,'th'));
+ selector.replaceChildren(new Option('รวมทุกสินค้า',''),...productList.map(([k,g])=>new Option(g.label,k)));
+ selector.value=view.groups.has(state.product)?state.product:'';
+ const g=view.groups.get(selector.value);
+ const r=calc(g?g.ad:state.ad?.data,g?g.sales:state.sales?.data,from,to,vat);
+ $('products').replaceChildren(...productList.flatMap(([k,p])=>{
+  const x=calc(p.ad,p.sales,from,to,vat);if(!x.daily.length)return [];
+  const row=el('tr'), cell=el('td'), btn=el('button',p.label);btn.type='button';btn.onclick=()=>{state.product=k;save();show();$('productDetail').scrollIntoView({behavior:'smooth'});$('productSelect').focus({preventScroll:true});};cell.append(btn);row.append(cell,...[cash(x.ca?x.spent:null),cash(x.cs?x.revenue:null),qty(x.cs?x.orders:null),cash(x.comparable&&x.orders?x.spent/x.orders:null)].map(v=>el('td',v)));return [row];
+ }));
+ $('prodHint').textContent=!$('products').children.length?'ยังไม่มีข้อมูลในช่วงที่เลือก':view.groups.has('unassigned')?'ยอดที่ยังไม่ระบุสินค้ายังรวมในยอดร้าน แต่ไม่ปนกับสินค้าที่จับคู่แล้ว':'';
+ $('mapping').hidden=!view.campaigns.size;
+ $('campaignMap').replaceChildren(...[...view.campaigns].map(([key,c])=>{
+  const label=el('label');label.className='mrow';const inp=el('input');inp.type='text';inp.maxLength=120;inp.value=Object.hasOwn(map,key)?map[key]:'';inp.placeholder='ชื่อสินค้า';inp.onchange=()=>{state.campaignMap={...(state.campaignMap??{}),[key]:inp.value.trim()};save();show();};inp.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();inp.blur();}};label.append(el('span',c.label+(c.id&&c.id!==c.label?' ('+c.id+')':'')),inp);return label;
+ }));
+ $('coverage').textContent=from&&to&&from>to?'วันเริ่มต้องไม่เกินวันสิ้นสุด':r.daily.length?'มีข้อมูลแอด '+r.ca+' วัน · ยอดขาย '+r.cs+' วัน'+(!r.comparable?' · วันที่ไม่ตรงกันทุกวัน จึงงดสรุปอัตรารวม':''):'เลือกไฟล์หรือลองข้อมูลตัวอย่างก่อน';
+ const cards=[['ค่าแอดรวม',cash(r.ca?r.spent:null)],['ยอดรับจริง',cash(r.cs?r.revenue:null)],['ออเดอร์จ่ายแล้ว',qty(r.cs?r.orders:null)],['ค่าแอด / ออเดอร์',cash(r.comparable&&r.orders?r.spent/r.orders:null)],['ยอดขาย ÷ ค่าแอด',r.comparable?ratio(r.revenue,r.spent):'—'],['ยอดรับจริง − ค่าแอด',cash(r.comparable?r.revenue-r.spent:null)]];
+ $('cards').replaceChildren(...cards.map(([n,v])=>{const c=el('article');c.className='card';c.append(el('span',n),el('strong',v));return c;}));
+ $('rows').replaceChildren(...r.daily.map(({d,x,y,z})=>{const tr=el('tr');tr.append(...[d,cash(x),cash(y),qty(z),ratio(y,x)].map(v=>el('td',v)));return tr;}));
+ const ct=r.daily.slice(-14), peak=Math.max(1,...ct.flatMap(d=>[d.x??0,d.y??0]));$('chart').replaceChildren(...ct.map(({d,x,y})=>{const line=el('div');line.className='plot';const track=el('div');track.className='track';for(const [n,v] of [['ค่าแอด',x],['ยอดรับจริง',y]]){const b=el('div');b.className='bar';b.style.width=Math.max(0,(v??0)/peak*100)+'%';b.title=n+': '+cash(v);track.append(b);}line.append(el('span',d.slice(8)+'/'+d.slice(5,7)),track);return line;}));
+ $('chartHint').textContent=!ct.length?'ยังไม่มีข้อมูลในช่วงนี้':r.daily.length>14?'กราฟแสดง 14 วันที่มีข้อมูลล่าสุด ดูวันอื่นได้ในตาราง':'';
+ if(window.renderOrderSheet) window.renderOrderSheet();
+}
+function dateReset(){const all=[...Object.keys(state.ad?.data??{}),...Object.keys(state.sales?.data??{}),...(state.orders?.model?.data??[]).map(x=>x.d)].sort();$('from').value=all[0]??'';$('to').value=all.at(-1)??'';}
+for(const k of ['ad','sales'])$(k==='ad'?'adFile':'salesFile').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{if(f.size>20*1024*1024)throw Error('ไฟล์เกิน 20 MB กรุณาแยกไฟล์หรือสรุปรายวัน');let raw=await f.text();if(raw.includes('\uFFFD'))raw=new TextDecoder('windows-874').decode(await f.arrayBuffer());const data=importCSV(raw,k);if(state.demo)state={};state[k]={...data,name:f.name};dateReset();$('notice').textContent=data.skipped?'ตรวจ '+data.skipped+' แถวที่ข้ามก่อนใช้รายงานจริง (รวมแถว Total หากมี)':'';save();show();}catch(err){$('notice').textContent=err.message;}finally{e.target.value='';}});
+$('sample').onclick=()=>{if((state.ad||state.sales)&&!state.demo&&!confirm('แทนข้อมูลที่เปิดอยู่ด้วยตัวอย่างหรือไม่?'))return;state={demo:true,campaignMap:{'id:101':'โมบายหัวใจ','id:102':'โคมไฟสวน'},ad:{...importCSV(adT,'ad'),name:'ตัวอย่างค่าแอด'},sales:{...importCSV(salesT,'sales'),name:'ตัวอย่างยอดขาย'}};dateReset();$('notice').textContent='';save();show();};
+$('reset').onclick=()=>{if((state.ad||state.sales)&&!confirm('ล้างข้อมูลที่บันทึกไว้ในเบราว์เซอร์นี้หรือไม่?'))return;state={};dateReset();$('vat').checked=false;$('notice').textContent='';save();show();};
+function csv(name,x){const url=URL.createObjectURL(new Blob(['\uFEFF'+x],{type:'text/csv;charset=utf-8'}));const a=el('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+$('tplA').onclick=()=>csv('meta-template.csv','Date,Product,Campaign ID,Campaign name,Amount spent (THB)\n');$('tplS').onclick=()=>csv('sales-template.csv','Date,Product,Net sales,Paid orders\n');
+for(const id of ['from','to','vat'])$(id).onchange=()=>{state.filters={from:$('from').value,to:$('to').value,vat:$('vat').checked};save();show();};
+$('productSelect').onchange=()=>{state.product=$('productSelect').value;save();show();};
+dateReset();if(state.filters){$('from').value=state.filters.from;$('to').value=state.filters.to;$('vat').checked=!!state.filters.vat;}show();
+
+;
+'use strict';
+function parseOrderTable(raw,fallback=''){
+ const rows=readCSV(raw);
+ if(!rows.length)throw Error('ไม่พบข้อมูลออเดอร์');
+ const headers=rows.shift().map(H);
+ const col=(...a)=>headers.findIndex(x=>a.includes(x));
+ const idx={id:col('order id','order number','เลขออเดอร์','รหัสออเดอร์','หมายเลขคำสั่งซื้อ','id คำสั่งซื้อ','เลขที่คำสั่งซื้อ'),
+  d:col('date','created at','order date','date created','วันที่','วันที่สร้าง','วันที่สั่งซื้อ','เวลาที่สร้าง','วันเวลาที่สร้าง'),
+  p:col('product','product name','สินค้า','ชื่อสินค้า'),
+  s:col('payment status','order status','status','สถานะชำระเงิน','สถานะการชำระเงิน','สถานะ','สถานะการสั่งซื้อ'),
+  state:col('order status','สถานะคำสั่งซื้อ','สถานะการสั่งซื้อ'),
+  x:col('order amount','order total','total','total amount','paid amount','ยอดออเดอร์','ยอดรวม','ยอดชำระ','ยอดที่ชำระ','ยอดสั่งซื้อ','ยอดรวมคำสั่งซื้อ'),
+  q:col('quantity','qty','จำนวน','จำนวนสินค้า')};
+ if([idx.id,idx.d,idx.s,idx.x].some(x=>x<0)||(idx.p<0&&!fallback.trim()))throw Error('ต้องมี เลขออเดอร์, วันที่สร้าง, สถานะชำระเงิน, ยอดออเดอร์ และระบุชื่อสินค้า');
+ const byId=new Map(), conflict=new Set();let skipped=0,duplicates=0;
+ function classify(value,orderState){
+  const cancel=new Set(['cancelled','canceled','refunded','returned','voided','ยกเลิก','ยกเลิกแล้ว','คืนเงิน','คืนเงินแล้ว','ส่งคืนแล้ว','ตีกลับ','คืนสินค้า','คืนสินค้าแล้ว']);
+  if(cancel.has(H(value))||cancel.has(H(orderState)))return 'cancel';
+  if(['paid','payment completed','ชำระแล้ว','ชำระเงินแล้ว','จ่ายแล้ว','ชำระเงินเรียบร้อย','ชําระเงินแล้ว'].includes(H(value)))return 'paid';
+  if(['unpaid','pending payment','payment pending','awaiting payment','ยังไม่ได้ชำระเงิน','ยังไม่ชำระ','ยังไม่ชำระเงิน','รอชำระ','รอชำระเงิน','ยังไม่ได้จ่าย'].includes(H(value)))return 'pending';
+  return 'unknown';
+ }
+ for(const r of rows){
+  const id=String(r[idx.id]??'').trim(), d=day(r[idx.d]);
+  const label=String(r[idx.p]??'').trim()||fallback.trim(), amount=num(String(r[idx.x]??'').replace(/บาท|\bTHB\b/gi,''));
+  const q=idx.q<0||!r[idx.q]?.trim()?null:num(r[idx.q]);
+  if(!id||id.length>120||!d||!label||label.length>120||!Number.isFinite(amount)||amount<0||(q!==null&&(!Number.isInteger(q)||q<1))){skipped++;continue;}
+  const key='p:'+H(label), status=classify(r[idx.s]??'',r[idx.state]??'');
+  const o={d,label,key,amount,q,status};
+  if(byId.has(id)){
+   const prev=byId.get(id);
+   if(prev.d===d&&prev.key===key&&prev.amount===amount&&prev.q===q&&prev.status===status)duplicates++;
+   else conflict.add(id);
+  }else byId.set(id,o);
+ }
+ const data=[...byId].filter(([id])=>!conflict.has(id)).map(([,r])=>r);
+ if(!data.length)throw Error('ไม่มีออเดอร์ที่อ่านได้ หรือพบข้อมูลขัดกันทุกแถว');
+ return {data,skipped,duplicates,conflicts:conflict.size};
+}
+function ordersView(rows,adGroups,from,to,vat,selected=''){
+ const bins=new Map();
+ for(const x of rows??[]){
+  if((selected&&selected!==x.key)||(from&&x.d<from)||(to&&x.d>to))continue;
+  const p=bins.get(x.key)??{key:x.key,label:x.label,total:0,units:0,missingUnits:0,paid:0,pending:0,cancel:0,unknown:0,revenue:0,days:new Set()};
+  bins.set(x.key,p);
+  p.total++;p[x.status]++;p.units+=x.q??0;p.missingUnits+=x.q==null;
+  p.revenue+=x.status==='paid'?x.amount:0;
+  p.days.add(x.d);
+ }
+ for(const p of bins.values()){
+  const a=calc(adGroups.get(p.key)?.ad,null,from,to,vat);
+  p.spend=a.ca?a.spent:null;
+  const supported=[...p.days].every(d=>Object.hasOwn(adGroups.get(p.key)?.ad??{},d));
+  p.cpa=p.spend!==null&&p.paid&&supported?p.spend/p.paid:null;
+ }
+ return [...bins.values()].sort((a,b)=>a.label.localeCompare(b.label,'th'));
+}
+function safeOrderCSV(x){x=String(x??'');return '"'+(/^[\s]*[=+\-@]/.test(x)?"'":"")+x.replaceAll('"','""')+'"';}
+if(typeof module!=='undefined')module.exports={parseOrderTable,ordersView,safeOrderCSV};
+
+;
+'use strict';
+(()=>{
+ let snapshot=[];
+ const headers=['สินค้า','ออเดอร์','ชิ้น','ชำระแล้ว','รอชำระ','ยกเลิก / คืน','ไม่ทราบสถานะ','ยอดออเดอร์ชำระแล้ว','ค่าแอด','ค่าแอดต่อออเดอร์ชำระแล้ว'];
+ const template='เลขออเดอร์,วันที่สร้าง,สินค้า,สถานะชำระเงิน,ยอดออเดอร์,จำนวน\n';
+ const allCols=r=>[r.label,r.total,r.missingUnits?null:r.units,r.paid,r.pending,r.cancel,r.unknown,r.revenue.toFixed(2),r.spend?.toFixed(2),r.cpa?.toFixed(2)];
+ const showNum=(x,money)=>x==null?'—':money?cash(Number(x)):qty(Number(x));
+ function display(){
+  const entry=state.orders,s=entry?.model;
+  const {groups}=productView(state.ad,state.sales,state.campaignMap??{});
+  snapshot=ordersView(s?.data,groups,$('from').value,$('to').value,$('vat').checked,$('productSelect').value);
+  $('orderSummary').replaceChildren(...snapshot.map(r=>{const row=el('tr');row.append(...allCols(r).map((x,i)=>el('td',i===0?x:showNum(x,i>=7))));return row;}));
+  $('orderExport').disabled=!snapshot.length;
+  const alert=[entry?.demo?'ข้อมูลตัวอย่าง ไม่ใช่ยอดจริง':'',s&&entry.name,s&&s.data.length+' ออเดอร์ที่อ่านได้',s&&s.skipped?s.skipped+' แถวอ่านไม่ได้':'',s&&s.duplicates?s.duplicates+' แถวซ้ำไม่นับเพิ่ม':'',s&&s.conflicts?s.conflicts+' ออเดอร์ข้อมูลขัดกัน ไม่นับ':'',s&&!snapshot.length?'ไม่พบออเดอร์ในตัวกรองนี้':''].filter(Boolean);
+  $('orderStatus').textContent=alert.join(' · ')||'ยังไม่มีไฟล์ออเดอร์';
+ }
+ window.renderOrderSheet=display;
+ function put(raw,name,demo=false){
+   const model=parseOrderTable(raw,$('orderDefault').value);if(state.demo&&!demo){state={};dateReset();}state.orders={model,name,demo};
+   if(!$('from').value&&!$('to').value){dateReset();}
+   save();show();
+ }
+ const explain=e=>{$('orderStatus').textContent=e.message+' · ยังไม่เปลี่ยนตารางเดิม';};
+ $('orderFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{if(f.size>12*1024*1024)throw Error('ไฟล์เกิน 12 MB กรุณาแบ่งช่วงวันที่');let raw=await f.text();if(raw.includes('\uFFFD'))raw=new TextDecoder('windows-874').decode(await f.arrayBuffer());if(state.orders&&!state.orders.demo&&!confirm('แทนตารางออเดอร์เดิมด้วยไฟล์นี้หรือไม่?'))return;put(raw,f.name);}catch(e){explain(e);}finally{$('orderFile').value='';}};
+ $('orderPasteGo').onclick=()=>{const raw=$('orderPaste').value;if(state.orders&&!state.orders.demo&&!confirm('แทนตารางออเดอร์เดิมหรือไม่?'))return;try{put(raw,'ตารางที่วางจาก Excel');$('orderPaste').value='';}catch(e){explain(e);}};
+ $('orderSample').onclick=()=>{if((state.ad||state.sales||state.orders)&&!state.demo&&!(state.orders?.demo&&!state.ad&&!state.sales)&&!confirm('แทนข้อมูลที่เปิดอยู่ด้วยตัวอย่างหรือไม่?'))return;state={};$('sample').click();if(!state.demo)return;try{put(template+'A01,2026-12-01,โมบายหัวใจ,ชำระเงินแล้ว,199,1\nA02,2026-12-02,โมบายหัวใจ,รอชำระเงิน,199,1\nA03,2026-12-03,โคมไฟสวน,ชำระแล้ว,398,2\nA04,2026-12-03,โคมไฟสวน,คืนเงินแล้ว,199,1\n','ตัวอย่างออเดอร์',true);}catch(e){explain(e);}};
+ $('orderTemplate').onclick=()=>csv('แม่แบบออเดอร์.csv',template);
+ $('orderExport').onclick=()=>csv('สรุปออเดอร์รายสินค้า.csv',headers.map(safeOrderCSV).join(',')+'\r\n'+snapshot.map(r=>allCols(r).map(safeOrderCSV).join(',')).join('\r\n'));
+ display();
+})();
+
+;(()=>{
+ let pool=[],busy=false;
+ const status=(x)=>{$('metaStatus').textContent=x;};
+ const freeze=v=>{busy=v;for(const id of ['metaOld','metaRead','metaAccount','metaFrom','metaTo'])$(id).disabled=v;};
+ async function read(path,params){
+  const r=await fetch('/api/meta-product-report/'+path+(params?'?'+new URLSearchParams(params):''),{cache:'no-store',credentials:'same-origin',headers:{Accept:'application/json'}});
+  const j=await r.json();if(!r.ok||!Array.isArray(j.data))throw Error(j.error||'ยังดึงรายงานไม่ได้');
+  return j.data;
+ }
+ function period(){
+  let tz=pool.find(x=>x.id===$('metaAccount').value)?.timezone||'Asia/Bangkok';
+  let f;try{f=new Intl.DateTimeFormat('fr-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'});}catch{f=new Intl.DateTimeFormat('fr-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit',day:'2-digit'});}
+  const v=Object.fromEntries(f.formatToParts(new Date()).map(p=>[p.type,p.value]));
+  const t=Date.parse(v.year+'-'+v.month+'-'+v.day);
+  $('metaFrom').value=$('metaTo').value=new Date(t-86400000).toISOString().slice(0,10);
+ }
+ $('metaAccount').onchange=period;
+ $('metaOld').onclick=async()=>{
+  if(busy)return;freeze(true);status('กำลังตรวจสิทธิ์จาก Meta…');
+  try{
+   const rows=await read('accounts');
+   pool=rows.filter(x=>x.currency==='THB');$('metaFields').hidden=!pool.length;
+   const missing=['BU1-4','BU1-5','BU1-7'].filter(x=>!pool.some(p=>p.name===x));
+   $('metaAccount').replaceChildren(...pool.map(x=>new Option(x.name+' · '+x.id.slice(-4)+(x.timezone?' · '+x.timezone:''),x.id)));
+   if(pool.length)period();
+   status('อ่านรายการบัญชีได้ '+pool.length+' บัญชี'+(missing.length?' · ยังไม่พบสิทธิ์หรือบัญชีสกุลบาทสำหรับ '+missing.join(', '):''));
+  }catch(e){status(e.message);}finally{freeze(false);}
+ };
+ const q=x=>'"'+String(x).replaceAll('"','""')+'"';
+ $('metaRead').onclick=async()=>{
+  if(busy)return;const account=$('metaAccount').value,since=$('metaFrom').value,until=$('metaTo').value;
+  if(!account||!since||!until||since>until||Date.parse(until)-Date.parse(since)>30*86400000){status('เลือกบัญชีและช่วงวันที่ไม่เกิน 31 วัน');return;}
+  if(state.ad&&!state.demo&&!confirm('แทนชุดค่าแอดที่แสดงอยู่ด้วยบัญชีนี้และช่วงวันที่ใหม่นี้หรือไม่?'))return;
+  freeze(true);status('กำลังดึงค่าแอด…');
+  try{
+   const rows=await read('insights',{account,since,until});
+   if(!rows.length){status('Meta ไม่ส่งแถวค่าแอดในช่วงนี้ ไม่เปลี่ยนรายงานเดิม');return;}
+   const next=importCSV('Date,Campaign ID,Campaign name,Amount spent (THB)\n'+rows.map(r=>[r.date,r.id,q(r.campaign),r.spend].join(',')).join('\n'),'ad');
+   if(next.skipped||next.count!==rows.length)throw Error('ไฟล์จาก Meta อ่านไม่ครบ');
+   if(state.demo)state={};
+   state.ad={...next,name:'Meta · '+pool.find(x=>x.id===account).name+' · '+since+' ถึง '+until};
+   dateReset();$('from').value=since;$('to').value=until;state.filters={from:since,to:until,vat:$('vat').checked};save();show();
+   const spend=calc(next.data,null,since,until,false).spent;
+   status('ดึงค่าแอดสำเร็จ '+rows.length+' แถว · รวม '+cash(spend)+' ก่อน VAT');
+  }catch(e){status(e.message+' · ไม่เปลี่ยนรายงานเดิม');}finally{freeze(false);}
+ };
+})();
