@@ -92,6 +92,7 @@ function show(){
  if(window.renderOrderSheet) window.renderOrderSheet();
  if(window.renderCampaignSearch) window.renderCampaignSearch();
  if(window.renderShippingSummary) window.renderShippingSummary();
+ if(window.renderTierCosts) window.renderTierCosts();
 }
 function dateReset(){const all=[...Object.keys(state.ad?.data??{}),...Object.keys(state.sales?.data??{}),...(state.orders?.model?.data??[]).map(x=>x.d)].sort();$('from').value=all[0]??'';$('to').value=all.at(-1)??'';}
 for(const k of ['ad','sales'])$(k==='ad'?'adFile':'salesFile').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{if(f.size>20*1024*1024)throw Error('ไฟล์เกิน 20 MB กรุณาแยกไฟล์หรือสรุปรายวัน');let raw=await f.text();if(raw.includes('\uFFFD'))raw=new TextDecoder('windows-874').decode(await f.arrayBuffer());const data=importCSV(raw,k);if(state.demo)state={};state[k]={...data,name:f.name};dateReset();$('notice').textContent=data.skipped?'ตรวจ '+data.skipped+' แถวที่ข้ามก่อนใช้รายงานจริง (รวมแถว Total หากมี)':'';save();show();}catch(err){$('notice').textContent=err.message;}finally{e.target.value='';}});
@@ -441,7 +442,9 @@ function buildCostTotals({orders, sales, product, from, to, adDays, adSpend, ads
   choice.value=chosen;
   const src=choices.get(chosen),orders=state.orders?.model?.data;
   const data=buildCostTotals({orders,sales:product?g?.sales:state.sales?.data,product,from,to,adDays:new Set(src?.days??[]),adSpend:src?.amount??null,adsRange:metaRange});
-  const vals=[['ออเดอร์ชำระแล้ว',data.countPaid==null?'—':qty(data.countPaid)],['ยอดชำระแล้ว',cashx(data.revenue)],['ค่าส่ง (18 บาท/ออเดอร์)',cashx(data.shipping)],['เหลือก่อนหักค่าแอด',cashx(data.pre)],['ค่าแอดที่เลือก',cashx(src?.amount)],['ยอดเหลือหลังหัก',cashx(data.post)]];
+  const tiers=productTierTotals(orders,state.tierCosts??{},{product,from,to});
+  const margin=data.post!==null&&tiers.total!==null?Math.round((data.post-tiers.total)*100)/100:null;
+  const vals=[['ออเดอร์ชำระแล้ว',data.countPaid==null?'—':qty(data.countPaid)],['ยอดชำระแล้ว',cashx(data.revenue)],['ค่าส่ง (18 บาท/ออเดอร์)',cashx(data.shipping)],['เหลือก่อนหักค่าแอด',cashx(data.pre)],['ค่าแอดที่เลือก',cashx(src?.amount)],['เหลือหลังค่าส่งและค่าแอด',cashx(data.post)],['ต้นทุนสินค้ารวม',cashx(tiers.total)],['เหลือหลังหักต้นทุนสินค้า',cashx(margin)]];
   $('costCards').replaceChildren(...vals.map(([n,v])=>{const c=el('article');c.className='card';c.append(el('span',n),el('strong',v));return c;}));
   const label=product?$('productSelect').selectedOptions[0]?.textContent:'รวมสินค้าที่แสดง';
   $('costScope').textContent='ออเดอร์: '+label+' · '+(src?'ค่าแอด: '+src.label+(vat?' (รวม VAT ตามที่เลือก)':''):'เลือกยอดค่าแอดที่ตรงกับออเดอร์ก่อน')+(chosen.startsWith('name:')&&!product?' · กำลังหักค่าแอดกลุ่มเดียวจากออเดอร์ที่แสดงทั้งหมด':'')+(data.unknownPaidAmount?' · ออเดอร์ชำระแล้วบางรายการไม่มียอดเงิน':'')+(src&&!data.sufficient?' · ค่าแอดไม่ครอบคลุมวันของออเดอร์ที่ชำระแล้ว จึงยังไม่สรุปยอดหลังหัก':'')+((chosen==='all'&&product)?' · ระวัง: นี่คือค่าแอดทั้งหมด แต่กำลังดูออเดอร์เฉพาะสินค้า':'');
@@ -450,4 +453,47 @@ function buildCostTotals({orders, sales, product, from, to, adDays, adSpend, ads
  window.useCampaignShipping=g=>{origin=signature();chosen=groupID(g);render();if(choice.value){$('shippingSummary').scrollIntoView({behavior:'smooth'});choice.focus({preventScroll:true});}};
  choice.onchange=()=>{chosen=choice.value;origin=signature();render();};
  render();
+})();
+
+function productTierTotals(rows,rules,{product='',from='',to=''}={}){
+ const map=new Map();let unknown=0;
+ for(const r of rows??[]){
+  if(r.status!=='paid'||(product&&r.key!==product)||(from&&r.d<from)||(to&&r.d>to))continue;
+  if(r.amount==null){unknown++;continue;}
+  const price=Math.round(r.amount*100)/100, key=JSON.stringify([r.key,price]);
+  const item=map.get(key)??{key,product:r.label,price,orders:0,observedUnits:0,missingUnits:0};
+  map.set(key,item);item.orders++;if(Number.isInteger(r.q)&&r.q>0)item.observedUnits+=r.q;else item.missingUnits++;
+ }
+ let amount=0, units=0, incomplete=unknown;
+ const items=[...map.values()].sort((a,b)=>a.product.localeCompare(b.product,'th')||a.price-b.price).map(r=>{
+  const v=rules[r.key]??{};
+  const rawUnits=v.units??(r.price===199?'1':'');
+  const rawUnitCost=v.cost??'';
+  const unitsPerOrder=/^[1-9]\d{0,3}$/.test(String(rawUnits))?Number(rawUnits):null;
+  const unitCost=/^\d{1,8}(?:\.\d{1,2})?$/.test(String(rawUnitCost))?Number(rawUnitCost):null;
+  const totalUnits=r.missingUnits?(unitsPerOrder===null?null:r.observedUnits+r.missingUnits*unitsPerOrder):r.observedUnits;
+  const cost=totalUnits==null||unitCost==null?null:Math.round(totalUnits*unitCost*100)/100;
+  if(cost==null)incomplete++;else{amount+=cost;units+=totalUnits;}
+  return {...r,rawUnits,rawUnitCost,totalUnits,cost};
+ });
+ return {items,unknown,incomplete,total:items.length&&!incomplete?Math.round(amount*100)/100:null,units:items.length&&!incomplete?units:null};
+}
+
+;(()=>{
+ function renderTierCosts(){
+  const root=$('tierCostRows'), rows=state.orders?.model?.data??[];
+  const r=productTierTotals(rows,state.tierCosts??{},{product:$('productSelect').value,from:$('from').value,to:$('to').value});
+  root.replaceChildren(...r.items.map(it=>{
+   const row=el('tr');
+   const td=(x)=>el('td',x);
+   row.append(td(it.product),td(cash(it.price)),td(qty(it.orders)));
+   const input=(kind,label,val,disabled)=>{
+    const box=td();const f=el('input');f.type='number';f.min=kind==='units'?'1':'0';f.step=kind==='units'?'1':'0.01';f.max=kind==='units'?'9999':'99999999';f.style.width='7rem';f.value=val;f.disabled=disabled;f.setAttribute('aria-label',label+' '+it.product+' '+cash(it.price));f.placeholder='กรอก';
+    f.onchange=()=>{state.tierCosts={...(state.tierCosts??{}),[it.key]:{...(state.tierCosts?.[it.key]??{}),[kind]:f.value}};save();renderTierCosts();window.renderShippingSummary?.();};box.append(f);return box;
+   };
+   row.append(input('units','ชิ้นต่อออเดอร์',it.rawUnits,!it.missingUnits),input('cost','ต้นทุนต่อชิ้น',it.rawUnitCost,false),td(it.totalUnits==null?'—':qty(it.totalUnits)),td(it.cost==null?'—':cash(it.cost)));return row;
+  }));
+  $('tierCostStatus').textContent=r.items.length?'ต้นทุนสินค้ารวม: '+(r.total==null?'ยังกรอกไม่ครบ':cash(r.total))+(r.unknown?' · บางออเดอร์ชำระแล้วไม่มีจำนวนเงิน จึงยังไม่ทราบกลุ่มราคา':''):'วางรายการออเดอร์ที่มียอดชำระรายรายการก่อน ไฟล์ยอดรวมรายวันแยกต้นทุนตามราคาไม่ได้';
+ }
+ window.renderTierCosts=renderTierCosts;renderTierCosts();
 })();
