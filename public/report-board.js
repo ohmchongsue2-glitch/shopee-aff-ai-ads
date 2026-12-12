@@ -372,10 +372,27 @@ function campaignNameRows(ads,from,to,vat,query='',onlyDuplicates=false){
  return [...groups].map(([key,g])=>({...g,matched:key.includes(input)||[...g.ids.values()].some(x=>x.id&&H(x.id).includes(input)),idCount:[...g.ids.values()].filter(x=>x.id).length})).filter(x=>x.matched&&(!onlyDuplicates||x.idCount>1)).sort((a,b)=>b.total-a.total||a.name.localeCompare(b.name,'th'));
 }
 
+function campaignKeywordTotal(ads,from,to,vat,query){
+ const keyword=String(query??'').normalize('NFKC').trim(), term=H(keyword);
+ if(!term)return null;
+ const matched=campaignNameRows(ads,from,to,vat).filter(g=>H(g.name.normalize('NFKC')).includes(term));
+ if(!matched.length)return null;
+ return {keyword,amount:matched.reduce((sum,g)=>sum+g.total,0),groupCount:matched.length};
+}
+
 ;(()=>{
  const root=$('campaignMatches');
+ const useKeyword=$('useKeywordTotal');
  function render(){
   const ads=state.ad,rows=campaignNameRows(ads,$('from').value,$('to').value,$('vat').checked,$('campaignQuery').value,$('campaignDupes').checked);
+  const total=campaignKeywordTotal(ads,$('from').value,$('to').value,$('vat').checked,$('campaignQuery').value);
+  $('keywordPanel').hidden=!total;
+  useKeyword.disabled=!total;
+  useKeyword.onclick=total?()=>window.useKeywordShipping?.(total.keyword):null;
+  if(total){
+   useKeyword.textContent='ใช้ค่าแอดรวม «'+total.keyword+'» · '+cash(total.amount);
+   $('keywordInfo').textContent='รวม '+qty(total.groupCount)+' กลุ่มชื่อที่มีคำนี้ ในบัญชีหรือไฟล์และช่วงวันที่ที่เลือก (ไม่จำกัดเฉพาะชื่อซ้ำ)';
+  }else $('keywordInfo').textContent='';
   const weak=rows.some(x=>x.hasUnknownId);
   $('campaignInfo').textContent=!ads?'ดึงค่าแอดจาก Meta หรือเลือก CSV ค่าแอดก่อน':
    !ads.buckets?.some(x=>x.campaign)?'ชุดค่าแอดนี้ไม่มีชื่อแคมเปญ ให้ดึงจาก Meta ใหม่ หรือใช้ CSV ที่มี Campaign name และ Campaign ID':
@@ -421,13 +438,13 @@ function buildCostTotals({orders, sales, product, from, to, adDays, adSpend, ads
  salesVat.onchange=()=>{state.salesVat=salesVat.checked;save();render();};
  const groupID=x=>'name:'+H(x.name.normalize('NFKC'));
  const signature=()=>JSON.stringify([state.ad?.name??null,Object.keys(state.ad?.data??{}).sort(),state.ad?.count??null]);
- let chosen='', origin='';
+ let chosen='', origin='', savedKeyword='';
  const cashx=v=>v==null?'—':cash(v);
  function render(){
   const from=$('from').value,to=$('to').value,vat=$('vat').checked;
   const product=$('productSelect').value,g=productView(state.ad,state.sales,state.campaignMap??{}).groups.get(product);
   const ads=state.ad;
-  if(origin!==signature()){chosen='';origin=signature();}
+  if(origin!==signature()){chosen='';savedKeyword='';origin=signature();}
   const metaRange=ads?.sourceRange??(/^(Meta · .* · )(\d{4}-\d{2}-\d{2}) ถึง (\d{4}-\d{2}-\d{2})$/.test(ads?.name??'')?{from:ads.name.match(/\d{4}-\d{2}-\d{2} ถึง \d{4}-\d{2}-\d{2}$/)[0].slice(0,10),to:ads.name.slice(-10)}:null);
   const choices=new Map();
   if(g?.ad&&product!=='unassigned'){
@@ -437,6 +454,8 @@ function buildCostTotals({orders, sales, product, from, to, adDays, adSpend, ads
   if(ads?.data){
    const all=calc(ads.data,null,from,to,vat);
    if(all.ca||metaRange)choices.set('all',{label:'ค่าแอดทั้งหมดในชุดที่โหลด',amount:all.spent,days:Object.keys(ads.data)});
+   const keyword=campaignKeywordTotal(ads,from,to,vat,savedKeyword);
+   if(keyword)choices.set('keyword',{label:'รวม «'+keyword.keyword+'» ('+qty(keyword.groupCount)+' กลุ่มชื่อ)',amount:keyword.amount,days:Object.keys(ads.data)});
    for(const hit of campaignNameRows(ads,from,to,vat,'',false)){
     choices.set(groupID(hit),{label:hit.name,amount:hit.total,days:Object.keys(ads.data)});
    }
@@ -451,10 +470,14 @@ function buildCostTotals({orders, sales, product, from, to, adDays, adSpend, ads
   const vals=[['ออเดอร์ชำระแล้ว',data.countPaid==null?'—':qty(data.countPaid)],['ยอดชำระแล้ว',cashx(data.revenue)],...(salesVat.checked?[['VAT ขาย (ยอดชำระ × 7/107)',cashx(data.outputVat)],['ยอดขายไม่รวม VAT',cashx(data.netSales)]]:[]),['ค่าส่ง (18 บาท/ออเดอร์)',cashx(data.shipping)],['เหลือก่อนหักค่าแอด',cashx(data.pre)],['ค่าแอดที่เลือก',cashx(src?.amount)],['เหลือหลัง VAT ขาย ค่าส่ง และค่าแอด',cashx(data.post)],['ต้นทุนสินค้ารวม',cashx(tiers.total)],['เหลือหลังหักต้นทุนสินค้า',cashx(margin)]];
   $('costCards').replaceChildren(...vals.map(([n,v])=>{const c=el('article');c.className='card';c.append(el('span',n),el('strong',v));return c;}));
   const label=product?$('productSelect').selectedOptions[0]?.textContent:'รวมสินค้าที่แสดง';
-  $('costScope').textContent='ออเดอร์: '+label+' · '+(src?'ค่าแอด: '+src.label+(vat?' (รวม VAT ตามที่เลือก)':''):'เลือกยอดค่าแอดที่ตรงกับออเดอร์ก่อน')+(chosen.startsWith('name:')&&!product?' · กำลังหักค่าแอดกลุ่มเดียวจากออเดอร์ที่แสดงทั้งหมด':'')+(data.unknownPaidAmount?' · ออเดอร์ชำระแล้วบางรายการไม่มียอดเงิน':'')+(src&&!data.sufficient?' · ค่าแอดไม่ครอบคลุมวันของออเดอร์ที่ชำระแล้ว จึงยังไม่สรุปยอดหลังหัก':'')+((chosen==='all'&&product)?' · ระวัง: นี่คือค่าแอดทั้งหมด แต่กำลังดูออเดอร์เฉพาะสินค้า':'');
+  $('costScope').textContent='ออเดอร์: '+label+' · '+(src?'ค่าแอด: '+src.label+(vat?' (รวม VAT ตามที่เลือก)':''):'เลือกยอดค่าแอดที่ตรงกับออเดอร์ก่อน')+((chosen.startsWith('name:')||chosen==='keyword')&&!product?' · กำลังหักค่าแอดที่เลือกจากออเดอร์ทุกสินค้าที่แสดง':'')+(data.unknownPaidAmount?' · ออเดอร์ชำระแล้วบางรายการไม่มียอดเงิน':'')+(src&&!data.sufficient?' · ค่าแอดไม่ครอบคลุมวันของออเดอร์ที่ชำระแล้ว จึงยังไม่สรุปยอดหลังหัก':'')+((chosen==='all'&&product)?' · ระวัง: นี่คือค่าแอดทั้งหมด แต่กำลังดูออเดอร์เฉพาะสินค้า':'');
  }
  window.renderShippingSummary=render;
- window.useCampaignShipping=g=>{origin=signature();chosen=groupID(g);render();if(choice.value){$('shippingSummary').scrollIntoView({behavior:'smooth'});choice.focus({preventScroll:true});}};
+ function showSelection(){
+  render();if(choice.value){$('shippingSummary').scrollIntoView({behavior:'smooth'});choice.focus({preventScroll:true});}
+ }
+ window.useCampaignShipping=g=>{origin=signature();chosen=groupID(g);showSelection();};
+ window.useKeywordShipping=keyword=>{origin=signature();savedKeyword=keyword;chosen='keyword';showSelection();};
  choice.onchange=()=>{chosen=choice.value;origin=signature();render();};
  render();
 })();
