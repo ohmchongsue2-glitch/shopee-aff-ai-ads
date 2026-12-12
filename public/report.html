@@ -37,6 +37,11 @@
 </section>
 <section class="panel"><h2>สรุปรายสินค้า</h2><p class="muted">กดชื่อสินค้าเพื่อดูกราฟและยอดรายวัน</p><div class="scroll"><table class="pdrow"><thead><tr><th>สินค้า</th><th>ค่าแอด</th><th>ยอดรับจริง</th><th>ออเดอร์จ่ายแล้ว</th><th>ค่าแอด / ออเดอร์</th></tr></thead><tbody id="products"></tbody></table></div><p id="prodHint" class="muted"></p><details id="mapping"><summary>จับคู่แคมเปญ Meta กับสินค้า</summary><p class="muted">พิมพ์ชื่อสินค้าให้ตรงกับไฟล์ยอดขาย แล้วกด Enter หรือแตะนอกช่อง แคมเปญที่ยังไม่จับคู่จะไม่ถูกนับรวมกับสินค้าตัวใด</p><div id="campaignMap"></div></details></section>
 <section class="panel" id="productDetail"><div class="controls"><label>มุมมองสินค้า<select id="productSelect"><option value="">รวมทุกสินค้า</option></select></label><label>ตั้งแต่<input type="date" id="from"></label><label>ถึง<input type="date" id="to"></label><label class="check"><input type="checkbox" id="vat"> บวก VAT ค่าแอด 7% (หากยังไม่รวมและใช้เครดิตภาษีไม่ได้)</label></div><p id="coverage" class="muted"></p><div class="grid" id="cards"></div></section>
+<section class="panel" id="shippingSummary"><h2>สรุปยอดหลังค่าส่งและค่าแอด</h2>
+<p class="muted">ยอดชำระแล้ว − (จำนวนออเดอร์ชำระแล้ว × 18 บาท) − ค่าแอดที่เลือก ยังไม่หักต้นทุนสินค้าและค่าธรรมเนียมอื่น</p>
+<div class="controls"><label>ค่าแอดที่จะหัก<select id="costAdChoice"><option value="">เลือกยอดค่าแอด</option></select></label></div>
+<p class="muted status" id="costScope" aria-live="polite"></p><div class="grid" id="costCards"></div>
+</section>
 <section class="panel"><h2>เทียบรายวัน</h2><p class="key"><b>ค่าแอด</b><b>ยอดรับจริง</b></p><div class="chart" id="chart"></div><p class="muted" id="chartHint"></p></section>
 <section class="panel"><h2>ตัวเลขรายวัน</h2><div class="scroll"><table><thead><tr><th>วันที่</th><th>ค่าแอด</th><th>ยอดรับจริง</th><th>ออเดอร์จ่ายแล้ว</th><th>ยอดขาย ÷ ค่าแอด</th></tr></thead><tbody id="rows"></tbody></table></div><p class="muted">อัตรายอดขาย ÷ ค่าแอดใช้ยอดรวมตามช่วง ไม่ใช่ยอดที่ Meta ระบุว่ามาจากโฆษณา ค่าแอดต่อออเดอร์ใช้ยอดรวมเช่นกัน ส่วนต่างยังไม่หักต้นทุนสินค้า ค่าส่ง หรือค่าธรรมเนียม</p></section>
 <p class="muted" style="margin-top:12px">ไฟล์ CSV และรายงานที่โหลดอยู่ในเบราว์เซอร์เครื่องนี้ ค่าแอดจาก Meta ดึงเมื่อกดปุ่ม ไม่ดึงเบื้องหลัง</p></main><script src="/report-board.js"></script></html>
