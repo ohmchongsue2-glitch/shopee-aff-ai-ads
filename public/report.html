@@ -42,10 +42,10 @@
 <div class="scroll"><table class="pdrow"><thead><tr><th>สินค้า</th><th>ยอดต่อออเดอร์</th><th>ออเดอร์</th><th>ชิ้น/ออเดอร์ (ที่ขาด)</th><th>ต้นทุน/ชิ้น</th><th>รวมชิ้น</th><th>ต้นทุนรวม</th></tr></thead><tbody id="tierCostRows"></tbody></table></div>
 <p class="muted status" id="tierCostStatus" aria-live="polite"></p></section>
 <section class="panel" id="shippingSummary"><h2>สรุปยอดหลังค่าส่งและค่าแอด</h2>
-<p class="muted">ยอดชำระแล้ว − (จำนวนออเดอร์ชำระแล้ว × 18 บาท) − ค่าแอดที่เลือก หากกรอกต้นทุนสินค้าครบ เว็บจะแสดงยอดหลังหักต้นทุนสินค้าเพิ่ม ยังไม่หักค่าธรรมเนียมอื่น</p>
-<div class="controls"><label>ค่าแอดที่จะหัก<select id="costAdChoice"><option value="">เลือกยอดค่าแอด</option></select></label></div>
+<p class="muted">ยอดชำระแล้ว − VAT ขาย − ค่าส่ง 18 บาทต่อออเดอร์ − ค่าแอดที่เลือก − ต้นทุนสินค้า (เมื่อกรอกครบ) ยังไม่รวมค่าธรรมเนียมอื่นหรือเครดิตภาษีซื้อ</p>
+<div class="controls"><label>ค่าแอดที่จะหัก<select id="costAdChoice"><option value="">เลือกยอดค่าแอด</option></select></label><label class="check"><input type="checkbox" id="salesVat" checked> หัก VAT ขาย 7% (ราคารวม VAT แล้ว)</label></div>
 <p class="muted status" id="costScope" aria-live="polite"></p><div class="grid" id="costCards"></div>
 </section>
 <section class="panel"><h2>เทียบรายวัน</h2><p class="key"><b>ค่าแอด</b><b>ยอดรับจริง</b></p><div class="chart" id="chart"></div><p class="muted" id="chartHint"></p></section>
 <section class="panel"><h2>ตัวเลขรายวัน</h2><div class="scroll"><table><thead><tr><th>วันที่</th><th>ค่าแอด</th><th>ยอดรับจริง</th><th>ออเดอร์จ่ายแล้ว</th><th>ยอดขาย ÷ ค่าแอด</th></tr></thead><tbody id="rows"></tbody></table></div><p class="muted">อัตรายอดขาย ÷ ค่าแอดใช้ยอดรวมตามช่วง ไม่ใช่ยอดที่ Meta ระบุว่ามาจากโฆษณา ค่าแอดต่อออเดอร์ใช้ยอดรวมเช่นกัน ส่วนต่างยังไม่หักต้นทุนสินค้า ค่าส่ง หรือค่าธรรมเนียม</p></section>
-<p class="muted" style="margin-top:12px">ไฟล์ CSV และรายงานที่โหลดอยู่ในเบราว์เซอร์เครื่องนี้ ค่าแอดจาก Meta ดึงเมื่อกดปุ่ม ไม่ดึงเบื้องหลัง</p></main><script src="/report-board.js"></script></html>
+<p class="muted" style="margin-top:12px">ไฟล์ CSV และรายงานที่โหลดอยู่ในเบราว์เซอร์เครื่องนี้ ค่าแอดจาก Meta ดึงเมื่อกดปุ่ม ไม่ดึงเบื้องหลัง</p></main><script src="/report-board.js?v=sales-vat-7"></script></html>
