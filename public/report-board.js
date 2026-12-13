@@ -694,9 +694,19 @@ function dailyReportSnapshot({day,product,orders,ad,salesVat,rules,tierQuantitie
   savedAt:new Date().toISOString()};
 }
 
+function summarizeDailyProfit(records){
+ let cents=0, complete=0;
+ for(const r of records){
+  if(!Number.isFinite(r.profit))continue;
+  cents+=Math.round(r.profit*100);complete++;
+ }
+ return {total:complete?cents/100:null,complete,incomplete:records.length-complete};
+}
+
 ;(()=>{
  const saveBtn=$('saveDailyReport'), target=$('dailyHistoryRows'), msg=$('dailyHistoryStatus');
  const dayFilter=$('dailyHistoryDate'), productFilter=$('dailyHistoryProduct'), hint=$('dailyHistoryHint');
+ const profitTotal=$('dailyProfitTotal'), profitNote=$('dailyProfitNote');
  if(!saveBtn||!target||!msg||!dayFilter||!productFilter||!hint)return;
  function render(resetProduct=false){
   const records=[...getDailyHistory().values()];
@@ -707,6 +717,12 @@ function dailyReportSnapshot({day,product,orders,ad,salesVat,rules,tierQuantitie
   }
   const visible=records.filter(r=>(!dayFilter.value||dayFilter.value===r.day)&&(!productFilter.value||productFilter.value===r.product));
   visible.sort((a,b)=>b.day.localeCompare(a.day)||a.label.localeCompare(b.label,'th'));
+  const gain=summarizeDailyProfit(visible);
+  if(profitTotal&&profitNote){
+   profitTotal.textContent=cash(gain.total);
+   profitNote.textContent=gain.complete?'รวมจาก '+qty(gain.complete)+' รายการวัน–สินค้า'+(gain.incomplete?' · ยังไม่รวม '+qty(gain.incomplete)+' รายการที่คำนวณไม่ครบ':''):
+    (gain.incomplete?'ยังคำนวณกำไรไม่ได้ '+qty(gain.incomplete)+' รายการ':'ยังไม่มีประวัติในตัวกรองนี้');
+  }
   target.replaceChildren(...visible.map(r=>{
    const tr=el('tr');
    tr.append(...[r.day,r.label,qty(r.paid),cash(r.revenue),cash(r.vat),cash(r.shipping),cash(r.ad),cash(r.cost),cash(r.profit)].map(x=>el('td',x)));
@@ -714,7 +730,7 @@ function dailyReportSnapshot({day,product,orders,ad,salesVat,rules,tierQuantitie
   }));
   hint.textContent=visible.length?'แสดง '+qty(visible.length)+' รายการ · — คือยังไม่มีข้อมูล ไม่ใช่ 0 บาท':records.length?'ไม่พบรายการตามตัวกรอง':'ยังไม่มีประวัติที่บันทึก';
  }
- function safeRender(reset){try{render(reset);}catch{hint.textContent='อ่านประวัติในเบราว์เซอร์นี้ไม่ได้';}}
+ function safeRender(reset){try{render(reset);}catch{hint.textContent='อ่านประวัติในเบราว์เซอร์นี้ไม่ได้';if(profitTotal)profitTotal.textContent='—';if(profitNote)profitNote.textContent='';}}
  dayFilter.onchange=()=>safeRender(false);
  productFilter.onchange=()=>safeRender(false);
  saveBtn.onclick=()=>{
