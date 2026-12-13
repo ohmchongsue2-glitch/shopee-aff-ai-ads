@@ -588,6 +588,8 @@ function buildCostTotals({orders, sales, product, from, to, adDays, adSpend, ads
   const data=buildCostTotals({orders,sales:product?g?.sales:state.sales?.data,product,from,to,adDays:new Set(src?.days??[]),adSpend:totalAds,adsRange:metaRange,salesVat:salesVat.checked});
   const tiers=productTierTotals(orders,state.tierCosts??{},{product,from,to,tierQuantities:state.tierQuantities});
   const margin=data.post!==null&&tiers.total!==null?Math.round((data.post-tiers.total)*100)/100:null;
+  window.dailyHistoryAd={product,from,to,vat,chosen,label:src?.label??null,total:totalAds,
+   coverage:!!src&&(metaRange?(metaRange.from<=from&&metaRange.to>=to):src.days.includes(from))};
   const vals=[['ออเดอร์ชำระแล้ว',data.countPaid==null?'—':qty(data.countPaid)],['ยอดชำระแล้ว',cashx(data.revenue)],...(salesVat.checked?[['VAT ขาย (ยอดชำระ × 7/107)',cashx(data.outputVat)],['ยอดขายไม่รวม VAT',cashx(data.netSales)]]:[]),['ค่าส่ง (18 บาท/ออเดอร์)',cashx(data.shipping)],['เหลือก่อนหักค่าแอด',cashx(data.pre)],['ค่าแอดที่เลือก',cashx(src?.amount)],['ค่าแอดกรอกเพิ่ม',cashx(extra.amount)],['ค่าแอดรวมหักจากยอดขาย',cashx(totalAds)],['เหลือหลัง VAT ขาย ค่าส่ง และค่าแอด',cashx(data.post)],['ต้นทุนสินค้ารวม',cashx(tiers.total)],['เหลือหลังหักต้นทุนสินค้า',cashx(margin)]];
   $('costCards').replaceChildren(...vals.map(([n,v])=>{const c=el('article');c.className='card';c.append(el('span',n),el('strong',v));return c;}));
   const label=product?$('productSelect').selectedOptions[0]?.textContent:'รวมสินค้าที่แสดง';
@@ -661,4 +663,75 @@ function productTierTotals(rows,rules,{product='',from='',to='',tierQuantities={
   $('tierCostStatus').textContent=r.items.length?'ต้นทุนสินค้ารวม: '+(r.total==null?'ยังกรอกไม่ครบ':cash(r.total))+(r.unknown?' · บางออเดอร์ชำระแล้วไม่มีจำนวนเงิน จึงยังไม่ทราบกลุ่มราคา':''):'วางรายการออเดอร์ที่มียอดชำระรายรายการก่อน ไฟล์ยอดรวมรายวันแยกต้นทุนตามราคาไม่ได้';
  }
  window.renderTierCosts=renderTierCosts;renderTierCosts();
+})();
+
+
+const dailyHistoryKey='ohm-meta-sales-history-v1';
+function getDailyHistory(){
+ const raw=localStorage.getItem(dailyHistoryKey);
+ if(!raw)return new Map();
+ const rows=JSON.parse(raw);
+ if(!Array.isArray(rows))throw Error('เปิดประวัติไม่ได้');
+ return new Map(rows.filter(r=>r&&r.day&&r.product&&r.label).map(r=>[JSON.stringify([r.day,r.product]),r]));
+}
+function dailyReportSnapshot({day,product,orders,ad,salesVat,rules,tierQuantities,demo=false}){
+ if(demo)throw Error('ข้อมูลตัวอย่างจะไม่ถูกบันทึก');
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(day))throw Error('เลือกวันที่เดียวในตัวกรองก่อนบันทึก');
+ const rows=(orders??[]).filter(r=>r.d===day&&(!product||r.key===product));
+ if(!rows.length)throw Error('ไม่พบออเดอร์ในวันที่และสินค้าที่เลือก');
+ const keys=[...new Set(rows.map(r=>r.key))];
+ if(keys.length!==1)throw Error('เลือกสินค้าทีละตัวในช่อง “มุมมองสินค้า” ก่อนบันทึก');
+ const k=keys[0],label=rows[0].label;
+ if(!k||!label||k==='unassigned'||label.startsWith('ยังไม่ระบุสินค้า'))throw Error('ระบุชื่อสินค้าตอนนำเข้าออเดอร์ก่อนบันทึก');
+ const adOK=ad&&ad.from===day&&ad.to===day&&ad.product===product&&ad.coverage&&ad.total!=null&&ad.chosen!=='all';
+ const a=adOK?ad.total:null;
+ const data=buildCostTotals({orders:rows,product:k,from:day,to:day,adDays:new Set(a==null?[]:[day]),adSpend:a,salesVat});
+ const tiers=productTierTotals(rows,rules??{},{product:k,from:day,to:day,tierQuantities});
+ const round=x=>Math.round(x*100)/100;
+ return {day,product:k,label,count:rows.length,paid:data.countPaid,revenue:data.revenue==null?null:round(data.revenue),
+  shipping:data.shipping,vat:data.outputVat,ad:a,adLabel:adOK?ad.label:null,
+  cost:tiers.total,profit:data.post!=null&&tiers.total!=null?round(data.post-tiers.total):null,
+  savedAt:new Date().toISOString()};
+}
+
+;(()=>{
+ const saveBtn=$('saveDailyReport'), target=$('dailyHistoryRows'), msg=$('dailyHistoryStatus');
+ const dayFilter=$('dailyHistoryDate'), productFilter=$('dailyHistoryProduct'), hint=$('dailyHistoryHint');
+ if(!saveBtn||!target||!msg||!dayFilter||!productFilter||!hint)return;
+ function render(resetProduct=false){
+  const records=[...getDailyHistory().values()];
+  if(resetProduct){
+   const current=productFilter.value, products=new Map(records.map(x=>[x.product,x.label]));
+   productFilter.replaceChildren(new Option('ทุกสินค้า',''),...[...products].sort((a,b)=>a[1].localeCompare(b[1],'th')).map(([k,label])=>new Option(label,k)));
+   if(products.has(current))productFilter.value=current;
+  }
+  const visible=records.filter(r=>(!dayFilter.value||dayFilter.value===r.day)&&(!productFilter.value||productFilter.value===r.product));
+  visible.sort((a,b)=>b.day.localeCompare(a.day)||a.label.localeCompare(b.label,'th'));
+  target.replaceChildren(...visible.map(r=>{
+   const tr=el('tr');
+   tr.append(...[r.day,r.label,qty(r.paid),cash(r.revenue),cash(r.vat),cash(r.shipping),cash(r.ad),cash(r.cost),cash(r.profit)].map(x=>el('td',x)));
+   return tr;
+  }));
+  hint.textContent=visible.length?'แสดง '+qty(visible.length)+' รายการ · — คือยังไม่มีข้อมูล ไม่ใช่ 0 บาท':records.length?'ไม่พบรายการตามตัวกรอง':'ยังไม่มีประวัติที่บันทึก';
+ }
+ function safeRender(reset){try{render(reset);}catch{hint.textContent='อ่านประวัติในเบราว์เซอร์นี้ไม่ได้';}}
+ dayFilter.onchange=()=>safeRender(false);
+ productFilter.onchange=()=>safeRender(false);
+ saveBtn.onclick=()=>{
+  try{
+   const from=$('from').value,to=$('to').value;
+   const row=dailyReportSnapshot({day:from&&from===to?from:'',product:$('productSelect').value,orders:state.orders?.model?.data,
+    ad:window.dailyHistoryAd,salesVat:!!$('salesVat').checked,rules:state.tierCosts,tierQuantities:state.tierQuantities,
+    demo:!!(state.demo||state.orders?.demo)});
+   const history=getDailyHistory(), key=JSON.stringify([row.day,row.product]), old=history.get(key);
+   const omissions=[row.ad==null?'ค่าแอดของสินค้า':null,row.cost==null?'ต้นทุน':null,row.revenue==null?'ยอดชำระ':null].filter(Boolean);
+   if(old&&!confirm('แทนประวัติ '+row.label+' วันที่ '+row.day+' ด้วยยอดที่แสดงหรือไม่?'+(omissions.length?' รอบนี้ยังไม่มี '+omissions.join(' และ '):'')))return;
+   history.set(key,row);
+   try{localStorage.setItem(dailyHistoryKey,JSON.stringify([...history.values()]));}
+   catch{throw Error('บันทึกไม่ได้ เบราว์เซอร์ปิดการจัดเก็บหรือพื้นที่เต็ม ประวัติเดิมไม่ถูกเปลี่ยน');}
+   dayFilter.value='';productFilter.value='';safeRender(true);
+   msg.textContent='บันทึก '+row.label+' วันที่ '+row.day+' แล้ว'+(omissions.length?' · ยังไม่มียอด '+omissions.join(' และ '):'');
+  }catch(e){msg.textContent=e.message;}
+ };
+ safeRender(true);
 })();
