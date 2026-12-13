@@ -274,12 +274,17 @@ if(typeof module!=='undefined')module.exports={parseOrderTable,ordersView,safeOr
   save();show();
  };
  function put(raw,name,demo=false,paste=null){
-   const model=parseOrderTable(raw,$('orderDefault').value);if(state.demo&&!demo){state={};dateReset();}state.orders={model,name,demo,paste};
-   if(!$('from').value&&!$('to').value){dateReset();}
-   // Keep the dates of the ad comparison, but do not hide a new import behind a product unrelated to its orders.
-   const from=$('from').value,to=$('to').value;
-   const visibleDates=model.data.filter(x=>(!from||x.d>=from)&&(!to||x.d<=to));
-   if(state.product&&visibleDates.length&&!visibleDates.some(x=>x.key===state.product))state.product='';
+   const model=parseOrderTable(raw,$('orderDefault').value);if(state.demo&&!demo){state={};dateReset();}
+   if(!demo)state.tierQuantities=rememberTierQuantities(state.tierQuantities,
+      [...(state.orders?.demo?[]:state.orders?.model?.data??[]),...model.data]);
+   state.orders={model,name,demo,paste};
+   // Show all orders in each new import without changing the Meta source dates.
+   const dates=model.data.map(x=>x.d).sort();
+   if(dates.length){
+    $('from').value=dates[0];$('to').value=dates.at(-1);
+    state.filters={from:dates[0],to:dates.at(-1),vat:$('vat').checked};
+    if(state.product&&!model.data.some(x=>x.key===state.product))state.product='';
+   }
    save();show();
  }
  const explain=e=>{$('orderStatus').textContent=e.message+' · ยังไม่เปลี่ยนตารางเดิม';};
@@ -581,7 +586,7 @@ function buildCostTotals({orders, sales, product, from, to, adDays, adSpend, ads
   extraAds.setAttribute('aria-invalid',String(extra.amount==null));
   $('extraAdsStatus').textContent=extra.amount==null?'กรอกจำนวนเงินไม่ติดลบและทศนิยมไม่เกิน 2 ตำแหน่ง':extra.entered&&!src?'เลือกค่าแอดหลักก่อนจึงจะรวมยอดเพิ่มได้':'';
   const data=buildCostTotals({orders,sales:product?g?.sales:state.sales?.data,product,from,to,adDays:new Set(src?.days??[]),adSpend:totalAds,adsRange:metaRange,salesVat:salesVat.checked});
-  const tiers=productTierTotals(orders,state.tierCosts??{},{product,from,to});
+  const tiers=productTierTotals(orders,state.tierCosts??{},{product,from,to,tierQuantities:state.tierQuantities});
   const margin=data.post!==null&&tiers.total!==null?Math.round((data.post-tiers.total)*100)/100:null;
   const vals=[['ออเดอร์ชำระแล้ว',data.countPaid==null?'—':qty(data.countPaid)],['ยอดชำระแล้ว',cashx(data.revenue)],...(salesVat.checked?[['VAT ขาย (ยอดชำระ × 7/107)',cashx(data.outputVat)],['ยอดขายไม่รวม VAT',cashx(data.netSales)]]:[]),['ค่าส่ง (18 บาท/ออเดอร์)',cashx(data.shipping)],['เหลือก่อนหักค่าแอด',cashx(data.pre)],['ค่าแอดที่เลือก',cashx(src?.amount)],['ค่าแอดกรอกเพิ่ม',cashx(extra.amount)],['ค่าแอดรวมหักจากยอดขาย',cashx(totalAds)],['เหลือหลัง VAT ขาย ค่าส่ง และค่าแอด',cashx(data.post)],['ต้นทุนสินค้ารวม',cashx(tiers.total)],['เหลือหลังหักต้นทุนสินค้า',cashx(margin)]];
   $('costCards').replaceChildren(...vals.map(([n,v])=>{const c=el('article');c.className='card';c.append(el('span',n),el('strong',v));return c;}));
@@ -599,26 +604,42 @@ function buildCostTotals({orders, sales, product, from, to, adDays, adSpend, ads
  render();
 })();
 
-function productTierTotals(rows,rules,{product='',from='',to=''}={}){
+function orderTierKey(key,price){return JSON.stringify([key,Math.round(price*100)/100]);}
+function rememberTierQuantities(previous,rows){
+ const result={...previous};
+ for(const r of rows??[]){
+  if(r.status!=='paid'||r.amount==null||!r.key||r.key==='unassigned'||String(r.label??'').startsWith('ยังไม่ระบุสินค้า'))continue;
+  if(!Number.isInteger(r.q)||r.q<1||r.q>9999)continue;
+  const key=orderTierKey(r.key,r.amount);
+  if(!Object.hasOwn(result,key))result[key]=r.q;
+  else if(result[key]!==r.q)result[key]=null; // Conflicting quantities cannot be inferred from price.
+ }
+ return result;
+}
+function productTierTotals(rows,rules,{product='',from='',to='',tierQuantities={}}={}){
+ const known=rememberTierQuantities(tierQuantities,rows);
  const map=new Map();let unknown=0;
  for(const r of rows??[]){
   if(r.status!=='paid'||(product&&r.key!==product)||(from&&r.d<from)||(to&&r.d>to))continue;
   if(r.amount==null){unknown++;continue;}
-  const price=Math.round(r.amount*100)/100, key=JSON.stringify([r.key,price]);
+  const price=Math.round(r.amount*100)/100, key=orderTierKey(r.key,price);
   const item=map.get(key)??{key,product:r.label,price,orders:0,observedUnits:0,missingUnits:0};
   map.set(key,item);item.orders++;if(Number.isInteger(r.q)&&r.q>0)item.observedUnits+=r.q;else item.missingUnits++;
  }
  let amount=0, units=0, incomplete=unknown;
  const items=[...map.values()].sort((a,b)=>a.product.localeCompare(b.product,'th')||a.price-b.price).map(r=>{
   const v=rules[r.key]??{};
-  const rawUnits=v.units??(r.price===199?'1':'');
+  const manualUnits=String(v.units??'').trim();
+  const inferredUnits=known[r.key];
+  const rawUnits=manualUnits||(inferredUnits!=null?String(inferredUnits):r.price===199&&!Object.hasOwn(known,r.key)?'1':'');
+  const unitHint=!manualUnits&&inferredUnits!=null?'จำนวนจากออเดอร์สินค้าและยอดเดียวกัน':!manualUnits&&Object.hasOwn(known,r.key)&&inferredUnits==null?'ยอดนี้เคยมีจำนวนชิ้นต่างกัน กรุณากรอกเอง':'';
   const rawUnitCost=v.cost??'';
   const unitsPerOrder=/^[1-9]\d{0,3}$/.test(String(rawUnits))?Number(rawUnits):null;
   const unitCost=/^\d{1,8}(?:\.\d{1,2})?$/.test(String(rawUnitCost))?Number(rawUnitCost):null;
   const totalUnits=r.missingUnits?(unitsPerOrder===null?null:r.observedUnits+r.missingUnits*unitsPerOrder):r.observedUnits;
   const cost=totalUnits==null||unitCost==null?null:Math.round(totalUnits*unitCost*100)/100;
   if(cost==null)incomplete++;else{amount+=cost;units+=totalUnits;}
-  return {...r,rawUnits,rawUnitCost,totalUnits,cost};
+  return {...r,rawUnits,rawUnitCost,unitHint,totalUnits,cost};
  });
  return {items,unknown,incomplete,total:items.length&&!incomplete?Math.round(amount*100)/100:null,units:items.length&&!incomplete?units:null};
 }
@@ -626,13 +647,13 @@ function productTierTotals(rows,rules,{product='',from='',to=''}={}){
 ;(()=>{
  function renderTierCosts(){
   const root=$('tierCostRows'), rows=state.orders?.model?.data??[];
-  const r=productTierTotals(rows,state.tierCosts??{},{product:$('productSelect').value,from:$('from').value,to:$('to').value});
+  const r=productTierTotals(rows,state.tierCosts??{},{product:$('productSelect').value,from:$('from').value,to:$('to').value,tierQuantities:state.tierQuantities});
   root.replaceChildren(...r.items.map(it=>{
    const row=el('tr');
    const td=(x)=>el('td',x);
    row.append(td(it.product),td(cash(it.price)),td(qty(it.orders)));
    const input=(kind,label,val,disabled)=>{
-    const box=td();const f=el('input');f.type='number';f.min=kind==='units'?'1':'0';f.step=kind==='units'?'1':'0.01';f.max=kind==='units'?'9999':'99999999';f.style.width='7rem';f.value=val;f.disabled=disabled;f.setAttribute('aria-label',label+' '+it.product+' '+cash(it.price));f.placeholder='กรอก';
+    const box=td();const f=el('input');f.type='number';f.min=kind==='units'?'1':'0';f.step=kind==='units'?'1':'0.01';f.max=kind==='units'?'9999':'99999999';f.style.width='7rem';f.value=val;f.disabled=disabled;f.setAttribute('aria-label',label+' '+it.product+' '+cash(it.price));f.placeholder='กรอก';if(kind==='units'&&it.unitHint){f.title=it.unitHint;f.setAttribute('aria-description',it.unitHint);}
     f.onchange=()=>{state.tierCosts={...(state.tierCosts??{}),[it.key]:{...(state.tierCosts?.[it.key]??{}),[kind]:f.value}};save();renderTierCosts();window.renderShippingSummary?.();};box.append(f);return box;
    };
    row.append(input('units','ชิ้นต่อออเดอร์',it.rawUnits,!it.missingUnits),input('cost','ต้นทุนต่อชิ้น',it.rawUnitCost,false),td(it.totalUnits==null?'—':qty(it.totalUnits)),td(it.cost==null?'—':cash(it.cost)));return row;
