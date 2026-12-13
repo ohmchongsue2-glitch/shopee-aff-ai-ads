@@ -50,7 +50,14 @@
 <div class="controls" style="margin-top:10px"><label>ค่าแอดเพิ่ม (บาท)<input id="extraAds" type="text" inputmode="decimal" maxlength="18" placeholder="เช่น 1,756.28" aria-describedby="extraAdsHelp extraAdsStatus" autocomplete="off"></label></div>
 <p id="extraAdsHelp" class="muted">กรอกยอดจากบัญชีหรือแคมเปญที่ยังไม่รวมเท่านั้น ระบบบวกตามยอดที่กรอก ไม่บวก VAT เพิ่มในช่องนี้</p><p id="extraAdsStatus" class="muted" aria-live="polite"></p>
 <p class="muted status" id="costScope" aria-live="polite"></p><div class="grid" id="costCards"></div>
+<div class="controls" style="margin-top:12px"><button type="button" id="saveDailyReport">บันทึกยอดรายวัน</button></div>
+<p id="dailyHistoryStatus" class="muted" aria-live="polite">เลือกวันเดียวและสินค้าหนึ่งตัว แล้วกดบันทึก ถ้าชุดมีสินค้าเดียว ไม่ต้องเลือกซ้ำ</p>
 </section>
+<section class="panel"><h2>ประวัติรายวันแยกสินค้า</h2>
+<p class="muted">เก็บเฉพาะยอดสรุปในเบราว์เซอร์เครื่องนี้ ไม่เก็บชื่อลูกค้าและไม่ซิงก์ข้ามเครื่อง ค่าแอดรวมทุกสินค้าไม่ถูกนำมาบันทึกเป็นค่าแอดรายสินค้า</p>
+<div class="controls"><label>วันที่ในประวัติ <input type="date" id="dailyHistoryDate"></label><label>สินค้าในประวัติ <select id="dailyHistoryProduct"><option value="">ทุกสินค้า</option></select></label></div>
+<div class="scroll"><table><thead><tr><th>วันที่</th><th>สินค้า</th><th>จ่ายแล้ว</th><th>ยอดชำระ</th><th>VAT ขาย</th><th>ค่าส่ง</th><th>ค่าแอด</th><th>ต้นทุน</th><th>เหลือ</th></tr></thead><tbody id="dailyHistoryRows"></tbody></table></div>
+<p id="dailyHistoryHint" class="muted" aria-live="polite"></p></section>
 <section class="panel"><h2>เทียบรายวัน</h2><p class="key"><b>ค่าแอด</b><b>ยอดรับจริง</b></p><div class="chart" id="chart"></div><p class="muted" id="chartHint"></p></section>
 <section class="panel"><h2>ตัวเลขรายวัน</h2><div class="scroll"><table><thead><tr><th>วันที่</th><th>ค่าแอด</th><th>ยอดรับจริง</th><th>ออเดอร์จ่ายแล้ว</th><th>ยอดขาย ÷ ค่าแอด</th></tr></thead><tbody id="rows"></tbody></table></div><p class="muted">อัตรายอดขาย ÷ ค่าแอดใช้ยอดรวมตามช่วง ไม่ใช่ยอดที่ Meta ระบุว่ามาจากโฆษณา ค่าแอดต่อออเดอร์ใช้ยอดรวมเช่นกัน ส่วนต่างยังไม่หักต้นทุนสินค้า ค่าส่ง หรือค่าธรรมเนียม</p></section>
-<p class="muted" style="margin-top:12px">ไฟล์ CSV และรายงานที่โหลดอยู่ในเบราว์เซอร์เครื่องนี้ ค่าแอดจาก Meta ดึงเมื่อกดปุ่ม ไม่ดึงเบื้องหลัง</p></main><script src="/report-board.js?v=order-tier-autofill-20261213"></script></html>
+<p class="muted" style="margin-top:12px">ไฟล์ CSV และรายงานที่โหลดอยู่ในเบราว์เซอร์เครื่องนี้ ค่าแอดจาก Meta ดึงเมื่อกดปุ่ม ไม่ดึงเบื้องหลัง</p></main><script src="/report-board.js?v=order-daily-history-20261213"></script></html>
