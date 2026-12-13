@@ -262,13 +262,24 @@ if(typeof module!=='undefined')module.exports={parseOrderTable,ordersView,safeOr
   snapshot=ordersView(s?.data,groups,$('from').value,$('to').value,$('vat').checked,$('productSelect').value);
   $('orderSummary').replaceChildren(...snapshot.map(r=>{const row=el('tr');row.append(...allCols(r).map((x,i)=>el('td',i===0?x:showNum(x,i>=7))));return row;}));
   $('orderExport').disabled=!snapshot.length;
+  $('showImportedOrders').hidden=!s?.data?.length||!!snapshot.length;
   const alert=[entry?.paste?.withoutId?'แถวที่ไม่มีเลขออเดอร์ตรวจซ้ำไม่ได้':'',entry?.paste?.missingMoney?'ยอดจะแสดง — ถ้ามีออเดอร์ชำระแล้วแต่ไม่ทราบจำนวนเงิน':'',entry?.demo?'ข้อมูลตัวอย่าง ไม่ใช่ยอดจริง':'',s&&entry.name,s&&s.data.length+' ออเดอร์ที่อ่านได้',s&&s.skipped?s.skipped+' แถวอ่านไม่ได้':'',s&&s.duplicates?s.duplicates+' แถวซ้ำไม่นับเพิ่ม':'',s&&s.conflicts?s.conflicts+' ออเดอร์ข้อมูลขัดกัน ไม่นับ':'',s&&!snapshot.length?'ไม่พบออเดอร์ในตัวกรองนี้':''].filter(Boolean);
   $('orderStatus').textContent=alert.join(' · ')||'ยังไม่มีไฟล์ออเดอร์';
  }
  window.renderOrderSheet=display;
- function put(raw,name,demo=false){
-   const model=parseOrderTable(raw,$('orderDefault').value);if(state.demo&&!demo){state={};dateReset();}state.orders={model,name,demo};
+ $('showImportedOrders').onclick=()=>{
+  const dates=state.orders?.model?.data?.map(x=>x.d).sort();if(!dates?.length)return;
+  state.product='';$('from').value=dates[0];$('to').value=dates.at(-1);
+  state.filters={from:dates[0],to:dates.at(-1),vat:$('vat').checked};
+  save();show();
+ };
+ function put(raw,name,demo=false,paste=null){
+   const model=parseOrderTable(raw,$('orderDefault').value);if(state.demo&&!demo){state={};dateReset();}state.orders={model,name,demo,paste};
    if(!$('from').value&&!$('to').value){dateReset();}
+   // Keep the dates of the ad comparison, but do not hide a new import behind a product unrelated to its orders.
+   const from=$('from').value,to=$('to').value;
+   const visibleDates=model.data.filter(x=>(!from||x.d>=from)&&(!to||x.d<=to));
+   if(state.product&&visibleDates.length&&!visibleDates.some(x=>x.key===state.product))state.product='';
    save();show();
  }
  const explain=e=>{$('orderStatus').textContent=e.message+' · ยังไม่เปลี่ยนตารางเดิม';};
@@ -291,14 +302,24 @@ if(typeof module!=='undefined')module.exports={parseOrderTable,ordersView,safeOr
    const q=metaPaste(v,$('orderDefault').value,$('quickAllowRows').checked,clipboardRows);
    const regular=state.orders&&!state.orders.demo;
    if(regular&&!confirm('ใช้ตารางที่วางแทนชุดออเดอร์เดิมหรือไม่? ค่าแอดจะไม่เปลี่ยน'))return;
-   put(q.csv,'วางจาก Business Suite');
-   state.orders.paste={withoutId:q.missingId,missingMoney:q.missingMoney,skipped:q.skipped};save();show();
+   put(q.csv,'วางจาก Business Suite',false,{withoutId:q.missingId,missingMoney:q.missingMoney,skipped:q.skipped});
    $('quickResult').textContent='อ่านได้ '+state.orders.model.data.length+' แถว'+(q.skipped?' · ข้าม '+q.skipped+' แถว':'')+(q.missingMoney?' · '+q.missingMoney+' แถวไม่มียอดเงิน ไม่ใส่เป็นศูนย์':'')+(q.missingId?' · ตรวจเลขซ้ำไม่ได้ในแถวที่ไม่มีเลข':'');
    $('quickOrders').value='';clipboardRows=null;
   }catch(e){$('quickResult').textContent=e.message+' · ยังไม่เปลี่ยนตารางเดิม';}
  };
 
- $('orderPasteGo').onclick=()=>{const raw=$('orderPaste').value;if(state.orders&&!state.orders.demo&&!confirm('แทนตารางออเดอร์เดิมหรือไม่?'))return;try{put(raw,'ตารางที่วางจาก Excel');$('orderPaste').value='';}catch(e){explain(e);}};
+ $('orderPasteGo').onclick=()=>{
+  const raw=$('orderPaste').value;
+  try{
+   if(raw.length>3e6)throw Error('ตารางใหญ่เกินไป กรุณาวางทีละช่วง');
+   const vertical=metaVerticalRows(raw);
+   const q=vertical?metaPaste(raw,$('orderDefault').value,false):null;
+   if(state.orders&&!state.orders.demo&&!confirm('แทนตารางออเดอร์เดิมหรือไม่? ค่าแอดจะไม่เปลี่ยน'))return;
+   if(q)put(q.csv,'วางจาก Business Suite',false,{withoutId:q.missingId,missingMoney:q.missingMoney,skipped:q.skipped});
+   else put(raw,'ตารางที่วางจาก Excel');
+   $('orderPaste').value='';
+  }catch(e){explain(e);}
+ };
  $('orderSample').onclick=()=>{if((state.ad||state.sales||state.orders)&&!state.demo&&!(state.orders?.demo&&!state.ad&&!state.sales)&&!confirm('แทนข้อมูลที่เปิดอยู่ด้วยตัวอย่างหรือไม่?'))return;state={};$('sample').click();if(!state.demo)return;try{put(template+'A01,2026-12-01,โมบายหัวใจ,ชำระเงินแล้ว,199,1\nA02,2026-12-02,โมบายหัวใจ,รอชำระเงิน,199,1\nA03,2026-12-03,โคมไฟสวน,ชำระแล้ว,398,2\nA04,2026-12-03,โคมไฟสวน,คืนเงินแล้ว,199,1\n','ตัวอย่างออเดอร์',true);}catch(e){explain(e);}};
  $('orderTemplate').onclick=()=>csv('แม่แบบออเดอร์.csv',template);
  $('orderExport').onclick=()=>csv('สรุปออเดอร์รายสินค้า.csv',headers.map(safeOrderCSV).join(',')+'\r\n'+snapshot.map(r=>allCols(r).map(safeOrderCSV).join(',')).join('\r\n'));
