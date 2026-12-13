@@ -32,8 +32,8 @@
 <label class="check"><input type="checkbox" id="quickAllowRows"> ไม่มีเลขออเดอร์ แต่ยืนยันว่า 1 แถวคือ 1 ออเดอร์ (ระบบเช็กออเดอร์ซ้ำไม่ได้)</label>
 <button type="button" id="quickImport">วางแล้วสรุป</button>
 <p aria-live="polite" class="muted" id="quickResult"></p>
-</div><details><summary>วางตารางจาก Excel หรือดูหัวคอลัมน์</summary><p>ใช้แถวหัวตาราง: เลขออเดอร์, วันที่สร้าง, สินค้า, สถานะชำระเงิน, ยอดออเดอร์ และจำนวน (ถ้ามี) ถ้าไฟล์ไม่มีชื่อสินค้า ให้กรอกชื่อก่อนนำเข้า</p><p>หนึ่งแถวต่อออเดอร์หนึ่งรายการ ห้ามนำยอดเต็มของออเดอร์เดียวกันไปใส่ซ้ำในหลายสินค้า ไม่ต้องใส่ชื่อ เบอร์โทร หรือที่อยู่ลูกค้า</p><label for="orderPaste">วางตารางพร้อมหัวคอลัมน์</label><textarea id="orderPaste" rows="4" style="width:100%;font:inherit"></textarea><button id="orderPasteGo" type="button">ใช้ตารางที่วาง</button> <button class="secondary" id="orderTemplate" type="button">ดาวน์โหลดแม่แบบ</button></details>
-<p class="status muted" id="orderStatus" aria-live="polite">ยังไม่มีไฟล์ออเดอร์</p>
+</div><details><summary>วางจาก Excel หรือ Meta / ดูหัวคอลัมน์</summary><p>ใช้แถวหัวตาราง: เลขออเดอร์, วันที่สร้าง, สินค้า, สถานะชำระเงิน, ยอดออเดอร์ และจำนวน (ถ้ามี) ถ้าไฟล์ไม่มีชื่อสินค้า ให้กรอกชื่อก่อนนำเข้า</p><p>หนึ่งแถวต่อออเดอร์หนึ่งรายการ ห้ามนำยอดเต็มของออเดอร์เดียวกันไปใส่ซ้ำในหลายสินค้า ไม่ต้องใส่ชื่อ เบอร์โทร หรือที่อยู่ลูกค้า</p><label for="orderPaste">วางตาราง Excel พร้อมหัวคอลัมน์ หรือข้อความจาก Meta</label><textarea id="orderPaste" rows="4" style="width:100%;font:inherit"></textarea><button id="orderPasteGo" type="button">ใช้ตารางที่วาง</button> <button class="secondary" id="orderTemplate" type="button">ดาวน์โหลดแม่แบบ</button></details>
+<p class="status muted" id="orderStatus" aria-live="polite">ยังไม่มีไฟล์ออเดอร์</p><button id="showImportedOrders" type="button" class="secondary" hidden>ดูออเดอร์ทั้งหมดในชุดที่วาง</button>
 <div class="scroll"><table class="pdrow"><thead><tr><th>สินค้า</th><th>ออเดอร์</th><th>ชิ้น</th><th>ชำระแล้ว</th><th>รอชำระ</th><th>ยกเลิก / คืน</th><th>ไม่ทราบสถานะ</th><th>ยอดออเดอร์ชำระแล้ว</th><th>ค่าแอด</th><th>ค่าแอด / ออเดอร์ชำระแล้ว</th></tr></thead><tbody id="orderSummary"></tbody></table></div>
 <p class="muted">ยอดชำระแล้วอิงสถานะและยอดในไฟล์ ไม่ใช่ยอดเงินเข้าธนาคาร ออเดอร์ไม่ทราบสถานะหรือคืนจะไม่รวมในยอดชำระแล้ว</p>
 </section>
@@ -53,4 +53,4 @@
 </section>
 <section class="panel"><h2>เทียบรายวัน</h2><p class="key"><b>ค่าแอด</b><b>ยอดรับจริง</b></p><div class="chart" id="chart"></div><p class="muted" id="chartHint"></p></section>
 <section class="panel"><h2>ตัวเลขรายวัน</h2><div class="scroll"><table><thead><tr><th>วันที่</th><th>ค่าแอด</th><th>ยอดรับจริง</th><th>ออเดอร์จ่ายแล้ว</th><th>ยอดขาย ÷ ค่าแอด</th></tr></thead><tbody id="rows"></tbody></table></div><p class="muted">อัตรายอดขาย ÷ ค่าแอดใช้ยอดรวมตามช่วง ไม่ใช่ยอดที่ Meta ระบุว่ามาจากโฆษณา ค่าแอดต่อออเดอร์ใช้ยอดรวมเช่นกัน ส่วนต่างยังไม่หักต้นทุนสินค้า ค่าส่ง หรือค่าธรรมเนียม</p></section>
-<p class="muted" style="margin-top:12px">ไฟล์ CSV และรายงานที่โหลดอยู่ในเบราว์เซอร์เครื่องนี้ ค่าแอดจาก Meta ดึงเมื่อกดปุ่ม ไม่ดึงเบื้องหลัง</p></main><script src="/report-board.js?v=manual-ad-spend"></script></html>
+<p class="muted" style="margin-top:12px">ไฟล์ CSV และรายงานที่โหลดอยู่ในเบราว์เซอร์เครื่องนี้ ค่าแอดจาก Meta ดึงเมื่อกดปุ่ม ไม่ดึงเบื้องหลัง</p></main><script src="/report-board.js?v=meta-paste-both-fields"></script></html>
