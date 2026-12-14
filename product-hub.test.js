@@ -6,7 +6,7 @@ const {createCommands}=require('./telegram-campaigns');
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hub-'));
  try{
  const env={TELEGRAM_AD_ACCOUNT_BU14:'111111',TELEGRAM_AD_ACCOUNT_BU15:'222222',TELEGRAM_AD_ACCOUNT_BU17:'333333'};
- let clock=Date.parse('2026-12-14T08:00:45Z'), fail=false, spend='100.00', value='300.00', sent=[];
+ let clock=Date.parse('2026-12-14T08:00:45Z'), fail=false, noValue=false, spend='100.00', value='300.00', sent=[];
  const graph=async url=>{
   const u=new URL('https://example.test'+url), a=u.pathname.match(/act_(\d+)/)?.[1];
   if(!a)return {id:u.pathname.slice(1),account_id:u.pathname==='/999999'?'333333':'111111'};
@@ -16,7 +16,7 @@ const {createCommands}=require('./telegram-campaigns');
    {id:'888888',status:a==='222222'?'ARCHIVED':'ACTIVE'}]};
   if(!u.pathname.endsWith('/insights'))return {account_id:a,currency:'THB',timezone_name:'Asia/Bangkok'};
   const d=JSON.parse(u.searchParams.get('time_range')).since;
-  return {data:a==='222222'?[]:[{campaign_id:a==='111111'?'444444':'999999',campaign_name:a,spend,action_values:[{action_type:'omni_purchase',value},{action_type:'purchase',value}],impressions:'1500',account_currency:'THB',date_start:d,date_stop:d}]};
+  return {data:a==='222222'?[]:[{campaign_id:a==='111111'?'444444':'999999',campaign_name:a,spend,action_values:noValue&&a==='333333'?[]:[{action_type:'omni_purchase',value},{action_type:'purchase',value}],impressions:'1500',account_currency:'THB',date_start:d,date_stop:d}]};
  };
  const p={sku:'heart',name:'โมบายหัวใจ',unitCost:75,shipping:18,vat:true,adVat:false,links:['BU1-4:444444','BU1-7:999999']};
  const hub=createHub({dir,graph,env,now:()=>clock,logger:()=>{}});
@@ -60,6 +60,12 @@ const {createCommands}=require('./telegram-campaigns');
  },()=>true);
  await routes['/api/product-hub/report-test']({},reply);assert.equal(reply.body.sent,true);
  await routes['/api/product-hub/report-test']({},reply);assert.equal(reply.code,400);assert.equal(fullTestSends,1);
+ noValue=true;clock+=121000;const partial=await hub.report('2026-12-14');
+ assert.equal(partial.rows[0].metaGross,null);assert.equal(partial.rows[0].metaPartial,27000);assert.equal(partial.rows[0].metaMissing,1);assert.equal(partial.rows[0].metaRoas,null);
+ assert.equal(partial.campaigns.find(c=>c.key==='BU1-7:999999').metaGross,null);
+ await hub.telegram({m:{text:'/roas heart'},owner:'554433',send:async(owner,body)=>{
+  assert.match(body,/มูลค่าซื้อ Meta ฿270\.00 \(เฉพาะ 1 แคม · ขาด 1 แคม\)/);assert.match(body,/ROAS —/);
+ }});
  const past={day:'2026-12-13',label:'นก',revenue:3146,paid:11,shipping:198,vat:205.81,cost:1102};
  assert.deepEqual(hub.importDaily([past,past]),{added:1,skipped:1});
  const imported=(await hub.report('2026-12-13')).rows.find(x=>x.sku==='bird');assert.equal(imported.cost,110200);assert.equal(imported.ads,null);

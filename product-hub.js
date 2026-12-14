@@ -153,15 +153,20 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
    const imp=matches.reduce((t,x)=>t+x.imp,0),input=s.sales[d+'/'+p.sku]??null;
    const active=matches.filter(x=>x.spend>0||x.imp>0||Object.keys(x.meta).length>0);
    const metaType=spend!==null&&active.length?metaTypes.find(k=>active.every(x=>Object.hasOwn(x.meta,k)))??null:null;
-   const metaGross=metaType?active.reduce((sum,x)=>sum+x.meta[metaType],0):null;
+   const seenType=metaType||metaTypes.find(k=>active.some(x=>Object.hasOwn(x.meta,k)))||null;
+   const known=seenType?active.filter(x=>Object.hasOwn(x.meta,seenType)):[];
+   const unavailable=p.links.filter(x=>!a.accounts.find(ac=>ac.label===x.split(':')[0])?.ok).length;
+   const metaMissing=active.length-known.length+unavailable;
+   const metaPartial=known.length?known.reduce((sum,x)=>sum+x.meta[seenType],0):null;
+   const metaGross=metaType?metaPartial:null;
    const metaRoas=metaGross!==null&&spend>0?metaGross/spend:null;
    const mapping=createHash('sha256').update([...p.links].sort().join('|')).digest('hex').slice(0,20);
-   return {...p,productSettings:{shipping:p.shipping,vat:p.vat,adVat:p.adVat},...calc({...p,...input?.settings},input,spend),input,partialSpend,metaGross,metaRoas,metaType,mapping,seen:matches.length,cpm:spend!==null&&imp?Math.round(spend*1000/imp):null};
+   return {...p,productSettings:{shipping:p.shipping,vat:p.vat,adVat:p.adVat},...calc({...p,...input?.settings},input,spend),input,partialSpend,metaGross,metaPartial,metaMissing,metaCount:known.length,metaRoas,metaType,mapping,seen:matches.length,cpm:spend!==null&&imp?Math.round(spend*1000/imp):null};
   });
   return {date:d,at:new Date(a.at).toISOString(),hourly:s.hourly,accounts:a.accounts,rows,
    spentRows:a.rows.filter(x=>x.spend>0).map(x=>({key:x.key,account:x.account})),
    unmapped:a.rows.filter(x=>!claimed.has(x.key)&&x.spend>0).reduce((t,x)=>({count:t.count+1,spend:t.spend+x.spend}),{count:0,spend:0}),
-   campaigns:a.rows.map(x=>({...x,mapped:claimed.has(x.key)})).sort((x,y)=>y.spend-x.spend).slice(0,500),history:s.history.filter(x=>x.hour.startsWith(d)).slice(-24)};
+   campaigns:a.rows.map(x=>{const metric=metaTypes.find(k=>Object.hasOwn(x.meta,k))??null;const metaGross=metric===null?null:x.meta[metric];return {...x,mapped:claimed.has(x.key),metaGross,metaRoas:metaGross!==null&&x.spend>0?metaGross/x.spend:null};}).sort((x,y)=>y.spend-x.spend).slice(0,500),history:s.history.filter(x=>x.hour.startsWith(d)).slice(-24)};
  }
  function messages(r,key,hour=null,live=[]){
   const rows=r.rows.filter(x=>!key||x.sku===key);
@@ -197,12 +202,14 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
    const line=!x.links.length?name+'\nยังไม่ได้จับคู่แคมเปญ':name+
     '\nแอด '+(x.ads===null?'—':'฿'+fmt(x.ads))+' · '+pctLabel(spendPct)+
     '\nROAS '+(x.metaRoas===null?'—':x.metaRoas.toFixed(2)+'×')+' · '+pctLabel(roasPct)+
-    (x.metaGross===null?'':' · มูลค่าซื้อ Meta ฿'+fmt(x.metaGross))+
+    '\nมูลค่าซื้อ Meta '+(x.metaGross!==null?'฿'+fmt(x.metaGross):
+     x.metaPartial!==null?'฿'+fmt(x.metaPartial)+' (เฉพาะ '+x.metaCount+' แคม'+(x.metaMissing?' · ขาด '+x.metaMissing+' แคม':' · ยังยืนยันรวมไม่ได้')+')':
+     '—'+(x.metaMissing?' (ยังไม่มีข้อมูล '+x.metaMissing+' แคม)':''))+
     '\nใช้เงิน '+spending(dayRows.filter(c=>x.links.includes(c.key)));
    if(out.length+line.length>3450){parts.push(out);out='Meta Ads รายสินค้า (ต่อ)';}out+=line;
   }
   if(!key&&r.unmapped.count)out+='\n\nแคมเปญมีค่าแอดที่ยังไม่ได้จับคู่ '+r.unmapped.count+' รายการ · ฿'+fmt(r.unmapped.spend);
-  return [...parts,out+'\n\n— = ข้อมูลไม่ครบหรือยังไม่มีมูลค่าซื้อจาก Meta\nยอดซื้อที่ Meta นับ ไม่ใช่ยอดรับเงินจริง\n'+base()];
+  return [...parts,out+'\n\n— = ข้อมูลไม่ครบ ไม่ใช่ศูนย์\nยอดซื้อที่ Meta นับ ไม่ใช่ยอดรับเงินจริง\n'+base()];
  }
  let route=null,busy=false,timer=null,retry=0;
  function authorize(owner,send,verified){route={owner,send,verified};if(!timer){timer=setInterval(()=>void tick(),45000);timer.unref();}}

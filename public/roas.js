@@ -19,8 +19,10 @@ function renderCampaigns(){
  const q=$('search').value.toLowerCase().trim();
  const hits=model.campaigns.filter(x=>!q||(x.name+' '+x.key).toLowerCase().includes(q));
  if(!hits.length){area.append(el('p','ไม่พบแถวแคมเปญในวันที่เลือก ใช้รหัสจาก Ads Manager กรอกเองได้'));return;}
- const table=el('table');
- for(const x of hits.slice(0,35)){const row=el('tr');row.append(el('td',x.name),el('td',x.key),el('td',money(x.spend)));
+ const table=el('table'), head=el('tr');
+ for(const title of ['แคมเปญ','บัญชี / รหัส','ค่าแอด','มูลค่าซื้อ Meta','ROAS Meta','ผูกสินค้า'])head.append(el('th',title));
+ table.append(head);
+ for(const x of hits.slice(0,35)){const row=el('tr');row.append(el('td',x.name),el('td',x.key),el('td',money(x.spend)),el('td',x.metaGross===null?'— ยังไม่มีข้อมูล':money(x.metaGross)),el('td',ratio(x.metaRoas)));
   const cell=el('td'),b=el('button',x.mapped?'ผูกแล้ว':'เพิ่ม','secondary');b.type='button';b.disabled=x.mapped;
   b.addEventListener('click',()=>{const field=pf.elements.links;field.value=[...new Set([...field.value.split(/\s+/).filter(Boolean),x.key])].join('\n');status('เพิ่ม '+x.key+' ในรายการแล้ว กดบันทึกสินค้าเพื่อยืนยัน');});cell.append(b);row.append(cell);table.append(row);}
  area.append(table);if(hits.length>35)area.append(el('p','แสดง 35 จาก '+hits.length+' รายการ ลองพิมพ์ชื่อหรือรหัสเพื่อกรอง'));
