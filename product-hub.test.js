@@ -61,10 +61,10 @@ const {createCommands}=require('./telegram-campaigns');
  await routes['/api/product-hub/report-test']({},reply);assert.equal(reply.body.sent,true);
  await routes['/api/product-hub/report-test']({},reply);assert.equal(reply.code,400);assert.equal(fullTestSends,1);
  noValue=true;clock+=121000;const partial=await hub.report('2026-12-14');
- assert.equal(partial.rows[0].metaGross,null);assert.equal(partial.rows[0].metaPartial,27000);assert.equal(partial.rows[0].metaMissing,1);assert.equal(partial.rows[0].metaRoas,null);
+ assert.equal(partial.rows[0].metaGross,null);assert.equal(partial.rows[0].metaPartial,27000);assert.equal(partial.rows[0].metaMissing,1);assert.equal(partial.rows[0].metaRoas,null);assert.equal(partial.rows[0].observedRoas,1.125);
  assert.equal(partial.campaigns.find(c=>c.key==='BU1-7:999999').metaGross,null);
  await hub.telegram({m:{text:'/roas heart'},owner:'554433',send:async(owner,body)=>{
-  assert.match(body,/มูลค่าซื้อ Meta ฿270\.00 \(เฉพาะ 1 แคม · ขาด 1 แคม\)/);assert.match(body,/ROAS —/);
+  assert.match(body,/มูลค่าซื้อ Meta ฿270\.00 \(เฉพาะ 1 แคม · ขาด 1 แคม\)/);assert.match(body,/ROAS เบื้องต้น 1\.13×/);
  }});
  const past={day:'2026-12-13',label:'นก',revenue:3146,paid:11,shipping:198,vat:205.81,cost:1102};
  assert.deepEqual(hub.importDaily([past,past]),{added:1,skipped:1});
