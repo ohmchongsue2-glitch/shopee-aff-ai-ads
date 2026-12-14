@@ -16,7 +16,7 @@ const help=['คำสั่งแอด Meta (เฉพาะแชตส่ว
   '/cpm all 200  ดูรายชื่อ CPM เกินเกณฑ์เพื่อเลือกพัก', '/pause BU1-4 เลขแคมเปญ  เตรียมพักตัวเดียว',
   '/confirm รหัส  ยืนยันรายการพัก (ใช้ได้ครั้งเดียวใน 5 นาที)'].join('\n');
 
-function createCommands({graph, send, owner, ids, now=Date.now, code=()=>randomBytes(4).toString('hex')}) {
+function createCommands({graph, send, owner, ids, hub=null, now=Date.now, code=()=>randomBytes(4).toString('hex')}) {
  ids=Object.freeze(Object.fromEntries(labels.map(a=>[a,ids?.[a]])));
  if(!labels.every(a=>idOK(ids[a]))||new Set(Object.values(ids)).size!==3)throw Error('Campaign command account scope invalid');
  let pending=null;
@@ -89,11 +89,12 @@ function createCommands({graph, send, owner, ids, now=Date.now, code=()=>randomB
    else if(ask)raw='/ads '+(ask[2]||'all')+' '+(ask[1]==='เมื่อวาน'?'yesterday':'today');
    else if(/^(?:คำนวณ|คำนวน)แอด[ \t]+/.test(raw))raw=raw.replace(/^(?:คำนวณ|คำนวน)แอด[ \t]+/,'/calc ');
    if(raw.length>220) return false;
+   if(hub&&await hub.telegram({m,send,owner}))return true;
    const x=/^\/(start|help|ads|calc|cpm|pause|confirm)(?:@[A-Za-z0-9_]+)?(?:\s+(.+))?$/i.exec(raw);
    if(!x)return false;
    const action=x[1].toLowerCase(),args=(x[2]||'').trim().split(/\s+/).filter(Boolean);
    try{
-     if(action==='start'||action==='help')await say(help);
+     if(action==='start'||action==='help')await say(help+(hub?'\n/hub เว็บต้นทุน · /roas [รหัสสินค้า] · /hourly on/off':''));
      else if(action==='ads'){
        let a=(args[0]||'all').toUpperCase(),period=(args[1]||'today').toLowerCase();
        if(a==='YESTERDAY'||a==='TODAY'||a==='7D'){period=a.toLowerCase();a='ALL';}
@@ -156,7 +157,7 @@ function createCommands({graph, send, owner, ids, now=Date.now, code=()=>randomB
    return true;
  }
 }
-function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log, env=process.env}) {
+function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log, env=process.env, hub=null}) {
  if(env.TELEGRAM_COMMANDS_ENABLED!=='true')return;
  const ids=Object.fromEntries(labels.map(a=>[a,env['TELEGRAM_AD_ACCOUNT_'+a.replace('-','')]]));
  if(!labels.every(a=>idOK(ids[a]))||new Set(Object.values(ids)).size!==3){logger('TELEGRAM_CAMPAIGNS ACCOUNT_SCOPE_UNCONFIGURED');return;}
@@ -195,7 +196,9 @@ function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log
        if(chat.type!=='private'||String(chat.id)!==owner){note('PRIVATE_OWNER_NOT_VERIFIED');delay=60000;return;}
        const bot=await api(c.token,'getMe');
        fingerprint=f;offset=readOffset();
-       runner=createCommands({graph,owner,ids,send:(chat_id,text)=>api(c.token,'sendMessage',{chat_id,text:String(text).slice(0,3900)})});
+       const send=(chat_id,text)=>api(c.token,'sendMessage',{chat_id,text:String(text).slice(0,3900),link_preview_options:{is_disabled:true}});
+       runner=createCommands({graph,owner,ids,send,hub});
+       if(hub)hub.authorize(owner,send,()=>!stop&&Boolean(runner)&&hash(tgConfig().token+'|'+String(tgConfig().chat||''))===f);
        note('READY @'+String(bot.username||'').replace(/[^a-zA-Z0-9_]/g,''));
      }
      const updates=await api(c.token,'getUpdates',{allowed_updates:['message'],offset,timeout:15,limit:20});

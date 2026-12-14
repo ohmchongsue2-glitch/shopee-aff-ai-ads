@@ -54,7 +54,7 @@ function installSecurity(app,{dir,origin,env=process.env,now=()=>Date.now()}){
  }));
  app.use((q,s,next)=>{
  const publicPaths=new Set(['/health','/login.html','/login.js','/security-client.js']);if(publicPaths.has(q.path))return next();
- const session=getSession(q);if(!session){if(q.path.startsWith('/api/'))return s.status(401).json({error:'กรุณาเข้าสู่ระบบก่อนใช้งาน'});return s.redirect(302,'/login.html')}
+ const session=getSession(q);if(!session){if(q.path.startsWith('/api/'))return s.status(401).json({error:'กรุณาเข้าสู่ระบบก่อนใช้งาน'});return s.redirect(302,q.path==='/roas.html'?'/login.html?next=roas':'/login.html')}
  q.auth=session;
  if(q.path.startsWith('/api/')){
  if(limited('api:'+session.id,180,60000))return s.status(429).json({error:'เรียกข้อมูลมากเกินไป'});
