@@ -168,14 +168,51 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
    }
   }catch(e){await say(e.known?e.message:'ระบบยังอ่านข้อมูลไม่สำเร็จ กรุณาลองใหม่');}return true;
  }
+
+ const attempts=new Map();let sendingTest=false;
+ async function previewTest(b){
+  if(!sku(b.sku))throw err('เลือกสินค้าก่อน');
+  const orders=int(b.orders),qty=int(b.qty),gross=cash(b.gross);
+  if(!orders||qty===null||qty<orders||!gross||orders>100000||qty>100000)throw err('กรอกมูลค่าการซื้อจาก Meta จำนวนซื้อ และจำนวนชิ้น');
+  const all=await report(b.date),p=all.rows.find(x=>x.sku===b.sku);
+  if(!p||p.ads===null||p.ads<=0||p.unitCost===null)throw err('ยังไม่มีค่าแอดหรือต้นทุนครบสำหรับสินค้านี้');
+  const m=calc(p,{gross,orders,qty,cost:null},p.ads);
+  const text=['เทสต์รายงานจาก Meta · '+p.name+' · '+all.date,
+   'ค่าแอด ฿'+fmt(m.ads)+' · การซื้อ '+orders+' รายการ',
+   'มูลค่าการซื้อตาม Meta ฿'+fmt(gross)+' · ROAS '+m.roas.toFixed(2)+'×',
+   'ต้นทุน ฿'+fmt(m.cost)+' (คำนวณจาก '+qty+' ชิ้น)',
+   'ค่าส่ง ฿'+fmt(m.shipping)+' · VAT ขาย ฿'+fmt(m.vat),
+   'เหลือประมาณ ฿'+fmt(m.profit)+' ก่อนค่าธรรมเนียมและของคืน',
+   'มูลค่าตาม Meta ไม่ใช่ยอดรับเงินจริง ไม่บันทึกเป็นยอดชำระ'].join('\n');
+  return {text,key:[all.date,p.sku,gross,orders,qty,m.ads,m.cost,m.shipping,m.vat,m.effective].join('|')};
+ }
+ async function sendTest(b){
+  if(sendingTest)throw err('กำลังส่งรายการทดสอบ');
+  sendingTest=true;
+  try{
+   const receiver=route;
+   if(!receiver?.verified())throw err('บอท Telegram ยังไม่พร้อมรับคำสั่ง');
+   const p=await previewTest(b);
+   if(route!==receiver||!receiver.verified())throw err('ตรวจสอบ Telegram ไม่สำเร็จ');
+   for(const [k,t] of attempts)if(now()-t>300000)attempts.delete(k);
+   if(attempts.has(p.key))throw err('มีการส่งตัวเลขชุดนี้แล้วหรือยังรอผล Telegram กรุณาตรวจแชตก่อนส่งซ้ำ');
+   attempts.set(p.key,now());
+   const j=await receiver.send(receiver.owner,p.text);
+   if(!Number.isInteger(j?.message_id))throw err('ยังยืนยันข้อความ Telegram ไม่ได้');
+   logger('PRODUCT_HUB MANUAL_META_TEST_DELIVERED');
+   return {sent:true};
+  }finally{sendingTest=false;}
+ }
  function mount(app){
   const safe=fn=>async(q,s)=>{try{s.json(await fn(q));}catch(e){s.status(e.known?400:503).json({error:e.known?e.message:'ระบบรายงานยังไม่พร้อม'});}};
   app.get('/api/product-hub',safe(q=>report(q.query.date||local(now()).slice(0,10))));
   app.post('/api/product-hub/product',safe(q=>product(q.body||{})));
   app.post('/api/product-hub/sales',safe(q=>sale(q.body||{})));
+  app.post('/api/product-hub/meta-preview',safe(q=>previewTest(q.body||{}).then(v=>({text:v.text}))));
+  app.post('/api/product-hub/meta-test',safe(q=>sendTest(q.body||{})));
   app.post('/api/product-hub/import',safe(q=>importDaily(q.body?.rows)));
   app.post('/api/product-hub/hourly',safe(q=>{if(typeof q.body?.enabled!=='boolean')throw err('ระบุเปิดหรือปิดรายงาน');update(s=>{s.hourly=q.body.enabled;});return {hourly:read().hourly};}));
  }
- return{mount,telegram,authorize,report,product,sale,tick,importDaily};
+ return{mount,telegram,authorize,report,product,sale,tick,importDaily,previewTest,sendTest};
 }
 module.exports={createHub,calc};

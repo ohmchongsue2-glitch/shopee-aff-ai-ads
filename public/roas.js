@@ -29,6 +29,7 @@ function render(){
  const b=$('hourly');b.disabled=false;b.textContent=model.hourly?'Telegram รายชั่วโมง: เปิด':'Telegram รายชั่วโมง: ปิด';
  const ac=$('accounts');ac.replaceChildren(...model.accounts.map(x=>el('span',x.label+(x.ok?' ✓':' ยังอ่านไม่ได้'),x.ok?'pill':'pill off')));
  const rows=$('rows'),summary=$('summary');rows.replaceChildren();summary.replaceChildren();
+ const test=$('testSku'),testOld=test.value;test.replaceChildren(new Option('เลือกสินค้า',''),...model.rows.map(r=>new Option(r.name,r.sku)));if(model.rows.some(r=>r.sku===testOld))test.value=testOld;
  const old=$('salesSku').value;$('salesSku').replaceChildren(el('option','เลือกสินค้า'));$('salesSku').options[0].value='';
  for(const r of model.rows){const o=el('option',r.name);o.value=r.sku;$('salesSku').append(o);}
  if(model.rows.some(r=>r.sku===old))$('salesSku').value=old;fillSales();
@@ -77,5 +78,20 @@ $('importOld').addEventListener('click',async()=>{
  const b=$('importOld');b.disabled=true;
  try{const s=await write('import',{rows:oldRows});b.hidden=true;await load('ย้ายยอดรวม '+s.added+' รายการ · ข้าม '+s.skipped+' รายการซ้ำหรือข้อมูลไม่ครบ');}
  catch(e){status(e.message);}finally{b.disabled=false;}
+});
+
+const testForm=$('metaTest'),testOut=$('metaTestPreview'),testSend=$('sendMetaTest');
+let testParams=null;
+const invalidateTest=()=>{testParams=null;testSend.disabled=true;testOut.textContent='';};
+testForm.addEventListener('input',invalidateTest);$('date').addEventListener('change',invalidateTest);
+testForm.addEventListener('submit',async e=>{
+ e.preventDefault();invalidateTest();const b=e.currentTarget.querySelector('button');b.disabled=true;
+ const p={date:$('date').value,...Object.fromEntries(new FormData(testForm))};
+ try{const r=await write('meta-preview',p);if(JSON.stringify(p)===JSON.stringify({date:$('date').value,...Object.fromEntries(new FormData(testForm))})){testParams=p;testOut.textContent=r.text;testSend.disabled=false;}}
+ catch(e){testOut.textContent=e.message;}finally{b.disabled=false;}
+});
+testSend.addEventListener('click',async()=>{const p=testParams;if(!p)return;testSend.disabled=true;testParams=null;
+ try{await write('meta-test',p);testOut.textContent+='\n\nส่งเข้า Telegram แล้ว';}
+ catch(e){testOut.textContent+='\n\n'+e.message;}
 });
 load();

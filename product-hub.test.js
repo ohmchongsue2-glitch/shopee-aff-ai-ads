@@ -25,6 +25,8 @@ const {createCommands}=require('./telegram-campaigns');
  assert.equal(x.ads,20000);assert.equal(x.gross,641100);assert.equal(x.cost,275000);assert.equal(x.vat,41941);assert.equal(x.shipping,28800);assert.equal(x.profit,275359);assert.equal(x.roas,32.055);
  assert.equal(calc({unitCost:1500,shipping:1800,vat:true,adVat:false},{gross:0,orders:0,qty:null,cost:null},2000).profit,-2000);
  await hub.product({...p,unitCost:90});assert.equal((await hub.report('2026-12-14')).rows[0].cost,275000);
+ const pre=await hub.previewTest({sku:'heart',date:'2026-12-14',gross:597,orders:3,qty:3});assert.match(pre.text,/ไม่ใช่ยอดรับเงินจริง/);assert.match(pre.text,/2\.98×/);assert.equal((await hub.report('2026-12-14')).rows[0].gross,641100);
+ let scenarioSends=0;hub.authorize('554433',async(recipient,body)=>{assert.equal(recipient,'554433');assert.match(body,/มูลค่าการซื้อตาม Meta/);scenarioSends++;return {message_id:999};},()=>true);const scenarioInput={sku:'heart',date:'2026-12-14',gross:597,orders:3,qty:3};assert.deepEqual(await hub.sendTest(scenarioInput),{sent:true});await assert.rejects(hub.sendTest(scenarioInput),/รายการนี้|ชุดนี้แล้ว/);assert.equal(scenarioSends,1);
  fail=true;clock+=150000;r=await hub.report('2026-12-14');assert.equal(r.rows[0].roas,null);assert.equal(r.rows[0].partialSpend,10000);
  const send=async(owner,text)=>sent.push({owner,text}); const runner=createCommands({graph,owner:'554433',ids:{'BU1-4':'111111','BU1-5':'222222','BU1-7':'333333'},hub,now:()=>clock,send});
  const m={chat:{id:554433,type:'private'},from:{id:554433},date:Math.floor(clock/1000),text:'/roas heart'};
