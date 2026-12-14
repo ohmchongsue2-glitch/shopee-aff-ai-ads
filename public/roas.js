@@ -9,7 +9,7 @@ const status=s=>{$('status').textContent=s;};
 let model=null,seq=0,csrf;
 async function json(url,opt={}){const r=await fetch(url,{cache:'no-store',...opt});if(r.status===401){location.replace('/login.html?next=roas');throw Error('กรุณาเข้าสู่ระบบ');}const d=await r.json();if(!r.ok)throw Error(d.error||'อ่านข้อมูลไม่สำเร็จ');return d;}
 async function write(path,b){if(!csrf)csrf=(await json('/api/auth/session')).csrf;return json('/api/product-hub/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(b)});}
-function fillProduct(p){for(const k of ['sku','name'])pf.elements[k].value=p[k];pf.elements.unitCost.value=p.unitCost===null?'':p.unitCost/100;pf.elements.shipping.value=p.shipping/100;pf.elements.vat.checked=p.vat;pf.elements.adVat.checked=p.adVat;pf.elements.links.value=p.links.join('\n');}
+function fillProduct(p){for(const k of ['sku','name'])pf.elements[k].value=p[k];pf.elements.unitCost.value=p.unitCost===null?'':p.unitCost/100;pf.elements.shipping.value=p.productSettings.shipping/100;pf.elements.vat.checked=p.productSettings.vat;pf.elements.adVat.checked=p.productSettings.adVat;pf.elements.links.value=p.links.join('\n');}
 function fillSales(){
  const r=model?.rows.find(x=>x.sku===$('salesSku').value)?.input;
  sf.elements.gross.value=r?r.gross/100:'';sf.elements.orders.value=r?.orders??'';sf.elements.qty.value=r?.qty??'';sf.elements.cost.value=r?.cost==null?'':r.cost/100;
@@ -86,8 +86,8 @@ const invalidateTest=()=>{testParams=null;testSend.disabled=true;testOut.textCon
 testForm.addEventListener('input',invalidateTest);$('date').addEventListener('change',invalidateTest);
 testForm.addEventListener('submit',async e=>{
  e.preventDefault();invalidateTest();const b=e.currentTarget.querySelector('button');b.disabled=true;
- const p={date:$('date').value,...Object.fromEntries(new FormData(testForm))};
- try{const r=await write('meta-preview',p);if(JSON.stringify(p)===JSON.stringify({date:$('date').value,...Object.fromEntries(new FormData(testForm))})){testParams=p;testOut.textContent=r.text;testSend.disabled=false;}}
+ const p={date:$('date').value,...Object.fromEntries(new FormData(testForm)),correction:testForm.elements.correction.checked};
+ try{const r=await write('meta-preview',p);if(JSON.stringify(p)===JSON.stringify({date:$('date').value,...Object.fromEntries(new FormData(testForm)),correction:testForm.elements.correction.checked})){testParams=p;testOut.textContent=r.text;testSend.disabled=false;}}
  catch(e){testOut.textContent=e.message;}finally{b.disabled=false;}
 });
 testSend.addEventListener('click',async()=>{const p=testParams;if(!p)return;testSend.disabled=true;testParams=null;

@@ -115,7 +115,7 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
    p.links.forEach(x=>claimed.add(x));const matches=p.links.map(x=>by.get(x)).filter(Boolean),partialSpend=matches.length?matches.reduce((t,x)=>t+x.spend,0):null;
    const spend=p.links.length&&p.links.every(x=>status.get(x.split(':')[0]))?(partialSpend??0):null;
    const imp=matches.reduce((t,x)=>t+x.imp,0),input=s.sales[d+'/'+p.sku]??null;
-   return {...p,...calc({...p,...input?.settings},input,spend),input,partialSpend,seen:matches.length,cpm:spend!==null&&imp?Math.round(spend*1000/imp):null};
+   return {...p,productSettings:{shipping:p.shipping,vat:p.vat,adVat:p.adVat},...calc({...p,...input?.settings},input,spend),input,partialSpend,seen:matches.length,cpm:spend!==null&&imp?Math.round(spend*1000/imp):null};
   });
   return {date:d,at:new Date(a.at).toISOString(),hourly:s.hourly,accounts:a.accounts,rows,
    campaigns:a.rows.map(x=>({...x,mapped:claimed.has(x.key)})).sort((x,y)=>y.spend-x.spend).slice(0,500),history:s.history.filter(x=>x.hour.startsWith(d)).slice(-24)};
@@ -176,11 +176,12 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
   if(!orders||qty===null||qty<orders||!gross||orders>100000||qty>100000)throw err('กรอกมูลค่าการซื้อจาก Meta จำนวนซื้อ และจำนวนชิ้น');
   const all=await report(b.date),p=all.rows.find(x=>x.sku===b.sku);
   if(!p||p.ads===null||p.ads<=0||p.unitCost===null)throw err('ยังไม่มีค่าแอดหรือต้นทุนครบสำหรับสินค้านี้');
-  const m=calc(p,{gross,orders,qty,cost:null},p.ads);
-  const text=['เทสต์รายงานจาก Meta · '+p.name+' · '+all.date,
+  const config=read().products[b.sku];
+  const m=calc(config,{gross,orders,qty,cost:null},p.ads);
+  const text=[(b.correction===true?'แก้ไขผลเทสต์จาก Meta · ':'เทสต์รายงานจาก Meta · ')+p.name+' · '+all.date,
    'ค่าแอด ฿'+fmt(m.ads)+' · การซื้อ '+orders+' รายการ',
    'มูลค่าการซื้อตาม Meta ฿'+fmt(gross)+' · ROAS '+m.roas.toFixed(2)+'×',
-   'ต้นทุน ฿'+fmt(m.cost)+' (คำนวณจาก '+qty+' ชิ้น)',
+   'ต้นทุน ฿'+fmt(m.cost)+' (ใช้ '+qty+' ชิ้นในการคำนวณ)',
    'ค่าส่ง ฿'+fmt(m.shipping)+' · VAT ขาย ฿'+fmt(m.vat),
    'เหลือประมาณ ฿'+fmt(m.profit)+' ก่อนค่าธรรมเนียมและของคืน',
    'มูลค่าตาม Meta ไม่ใช่ยอดรับเงินจริง ไม่บันทึกเป็นยอดชำระ'].join('\n');
