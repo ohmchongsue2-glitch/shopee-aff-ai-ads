@@ -1,0 +1,216 @@
+'use strict';
+const {randomBytes,createHash}=require('node:crypto');
+const fs=require('node:fs'),path=require('node:path');
+const labels=['BU1-4','BU1-5','BU1-7'];
+const idOK=x=>typeof x==='string'&&/^\d{6,25}$/.test(x);
+const date=(ms,d=0)=>new Date(ms+7*3600000+d*86400000).toISOString().slice(0,10);
+const number=x=>/^\d{1,12}(?:\.\d{1,2})?$/.test(String(x??''))?Number(x):null;
+const th=x=>new Intl.NumberFormat('th-TH',{minimumFractionDigits:2,maximumFractionDigits:2}).format(x);
+const percent=(v,i)=>i>0?Math.round(v*100000/i)/100:null;
+const safeName=(x)=>String(x??'').replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,90);
+const isOwner=(message,owner)=>/^[1-9]\d{3,19}$/.test(owner)&&message?.chat?.type==='private'&&
+  String(message.chat.id)===owner&&String(message.from?.id)===owner&&message.from.is_bot!==true&&
+  !message.forward_origin&&!message.sender_chat&&!message.via_bot;
+const help=['คำสั่งแอด Meta (เฉพาะแชตส่วนตัว)', '/ads all today  ดูค่าแอดและ CPM', '/ads BU1-4 yesterday  ดูเมื่อวาน',
+  '/calc ยอดขาย ออเดอร์ ต้นทุนรวม ค่าแอด  คำนวณกำไรหลัง VAT ขาย 7% และค่าส่ง ฿18/ออเดอร์',
+  '/cpm all 200  ดูรายชื่อ CPM เกินเกณฑ์เพื่อเลือกพัก', '/pause BU1-4 เลขแคมเปญ  เตรียมพักตัวเดียว',
+  '/confirm รหัส  ยืนยันรายการพัก (ใช้ได้ครั้งเดียวใน 5 นาที)'].join('\n');
+
+function createCommands({graph, send, owner, ids, now=Date.now, code=()=>randomBytes(4).toString('hex')}) {
+ ids=Object.freeze(Object.fromEntries(labels.map(a=>[a,ids?.[a]])));
+ if(!labels.every(a=>idOK(ids[a]))||new Set(Object.values(ids)).size!==3)throw Error('Campaign command account scope invalid');
+ let pending=null;
+ const get=(p)=>graph(p,{},true);
+ const params=(p,v)=>p+'?'+new URLSearchParams(v).toString();
+ async function paged(p,q){
+   let cursor='', limit=0;const seen=new Set(),all=[];
+   while(++limit<=8){
+     let result=await get(params(p,{...q,...(cursor?{after:cursor}:{})}));
+     if(!Array.isArray(result?.data))throw Error('reports');
+     all.push(...result.data);
+     if(!result.paging?.next)return all;
+     const next=result.paging?.cursors?.after;
+     if(typeof next!=='string'||!next||next.length>4096||seen.has(next))break;
+     seen.add(next);cursor=next;
+   }
+   throw Error('paging');
+ }
+ async function insight(account,day,end,scope){
+   const a=ids[account];
+   const fields=scope==='campaign'?'campaign_id,campaign_name,spend,impressions,account_currency,date_start,date_stop':'spend,impressions,account_currency,date_start,date_stop';
+   const [meta, data]=await Promise.all([
+     get(params('/act_'+a,{fields:'account_id,currency,timezone_name'})),
+     paged('/act_'+a+'/insights',{level:scope,time_range:JSON.stringify({since:day,until:end}),fields,limit:'200'})
+   ]);
+   if(String(meta.account_id)!==a||meta.currency!=='THB'||meta.timezone_name!=='Asia/Bangkok')throw Error('account');
+   const unique=new Set();
+   for(const x of data){
+      const impr=x.impressions;
+      if(x.account_currency!=='THB'||x.date_start!==day||x.date_stop!==end||number(x.spend)===null||!/^\d{1,12}$/.test(String(impr)))throw Error('bad report');
+      if(scope==='campaign'){
+        if(!idOK(x.campaign_id)||unique.has(x.campaign_id))throw Error('bad ID');
+        unique.add(x.campaign_id);
+      }
+   }
+   if(scope==='account'&&data.length>1)throw Error('multiple');
+   return data;
+ }
+ async function lookup(a,id,force=false){
+   if(!idOK(id))throw Error('campaign');
+   const x=await get(params('/'+id,{fields:force?'status,id,account_id,name,objective,effective_status':'id,account_id,name,objective,status,effective_status'}));
+   if(x.id!==id||String(x.account_id)!==ids[a]||typeof x.objective!=='string'||!x.objective)throw Error('scope');
+   return x;
+ }
+ async function caps(a,limit,today){
+   const rows=await insight(a,today,today,'campaign');
+   const above=rows.map(x=>({account:a,id:x.campaign_id,name:safeName(x.campaign_name),cpm:percent(Number(x.spend),Number(x.impressions))}))
+     .filter(x=>x.cpm!==null&&x.cpm>limit).sort((x,y)=>y.cpm-x.cpm);
+   if(above.length>45)throw Error('scope');
+   const campaigns=await paged('/act_'+ids[a]+'/campaigns',{fields:'id,status',effective_status:'["ACTIVE"]',limit:'250'});
+   const active=new Set(campaigns.filter(x=>x.status==='ACTIVE'&&idOK(x.id)).map(x=>x.id));
+   return above.filter(x=>active.has(x.id));
+ }
+ const say=(s)=>send(owner,s);
+ function preview(rows, mode) {
+   if(!rows.length){pending=null;return say('ไม่พบแคมเปญที่ยังเปิดและเกินเกณฑ์ในรายงานนี้');}
+   if(rows.length>25){pending=null;return say('พบเกิน 25 รายการ ให้เลือกเช็กทีละบัญชีก่อนพัก');}
+   const ref=code();
+   pending={ref,rows,mode,until:now()+300000};
+   return say('ยังไม่ได้พักแอด ต้องยืนยัน '+rows.length+' แคมเปญ\n'+
+    rows.map(x=>x.account+' · '+x.name+' · '+x.id+(x.cpm===null?'':' · CPM ฿'+th(x.cpm))).join('\n')+
+    '\n\nยืนยันด้วย /confirm '+ref+' ภายใน 5 นาที');
+ }
+ return async function run(m) {
+   if(!isOwner(m,owner)||!Number.isInteger(m.date)||Math.abs(now()/1000-m.date)>240) return false;
+   let raw=typeof m.text==='string'?m.text.trim():'';
+   const colloquial=/^(?:ปิด|พัก)(?:แอด|แคม(?:เปญ)?)?(?:[ \t]+(BU1-[457]|all))?[ \t]*CPM[ \t]*(?:เกิน|>|มากกว่า)[ \t]*([0-9]+(?:\.[0-9]{1,2})?)(?:[ \t]*บาท)?$/i.exec(raw);
+   const ask=/^(?:สรุป|ดู)ค่าแอด(?:[ \t]*(วันนี้|เมื่อวาน))?(?:[ \t]+(BU1-[457]|all))?$/i.exec(raw);
+   if(colloquial)raw='/cpm '+(colloquial[1]||'all')+' '+colloquial[2];
+   else if(ask)raw='/ads '+(ask[2]||'all')+' '+(ask[1]==='เมื่อวาน'?'yesterday':'today');
+   else if(/^(?:คำนวณ|คำนวน)แอด[ \t]+/.test(raw))raw=raw.replace(/^(?:คำนวณ|คำนวน)แอด[ \t]+/,'/calc ');
+   if(raw.length>220) return false;
+   const x=/^\/(start|help|ads|calc|cpm|pause|confirm)(?:@[A-Za-z0-9_]+)?(?:\s+(.+))?$/i.exec(raw);
+   if(!x)return false;
+   const action=x[1].toLowerCase(),args=(x[2]||'').trim().split(/\s+/).filter(Boolean);
+   try{
+     if(action==='start'||action==='help')await say(help);
+     else if(action==='ads'){
+       let a=(args[0]||'all').toUpperCase(),period=(args[1]||'today').toLowerCase();
+       if(a==='YESTERDAY'||a==='TODAY'||a==='7D'){period=a.toLowerCase();a='ALL';}
+       if((a!=='ALL'&&!ids[a])||!['today','yesterday','7d'].includes(period)||args.length>2){await say(help);return true;}
+       const t=now(),since=date(t,period==='yesterday'?-1:period==='7d'?-6:0),until=date(t,period==='yesterday'?-1:0);
+       const list=a==='ALL'?Object.keys(ids):[a];
+       const vals=await Promise.allSettled(list.map(v=>insight(v,since,until,'account')));
+       let spend=0,im=0,known=0;
+       const lines=vals.map((y,i)=>{
+         if(y.status!=='fulfilled'||!y.value.length)return list[i]+' · ยังไม่มีข้อมูลยืนยัน';
+         const a=y.value[0],v=Number(a.spend),n=Number(a.impressions),c=percent(v,n);spend+=v;im+=n;known++;
+         return list[i]+' · ฿'+th(v)+' · CPM '+(c===null?'—':'฿'+th(c));
+       });
+       await say(since+(since!==until?' ถึง '+until:'')+' (เวลาไทย)\n'+lines.join('\n')+
+         (known?'\nรวม '+known+'/'+list.length+' บัญชี ฿'+th(spend)+' ก่อน VAT ค่าแอด'+(im?' · CPM รวม ฿'+th(percent(spend,im)):''):''));
+     }else if(action==='calc'){
+       const [gross,n,cost,spend]=args.map(number);
+       if(args.length!==4||args.map(number).some(v=>v===null)||!Number.isSafeInteger(n)||n<1||n>100000){await say('ใช้ /calc ยอดขาย ออเดอร์ ต้นทุนรวม ค่าแอด\nเช่น /calc 6411 16 2750 2200');return true;}
+       const vat=gross*7/107, ship=n*18, gain=gross-vat-ship-cost-spend;
+       await say('ค่าแอด/ออเดอร์ ฿'+th(spend/n)+'\nVAT ขาย ฿'+th(vat)+' · ค่าส่ง ฿'+th(ship)+'\nเหลือ ฿'+th(gain)+' ก่อนค่าใช้จ่ายอื่น\nใช้ค่าแอดตามต้นทุนจริงที่คุณกรอก');
+     }else if(action==='cpm'){
+       pending=null;
+       const a=(args[0]||'all').toUpperCase(),limit=number(args[1]||'200'),today=date(now());
+       if((a!=='ALL'&&!ids[a])||limit===null||limit<1||limit>10000||args.length>2){await say('ใช้ /cpm all 200 หรือ /cpm BU1-4 200');return true;}
+       const rows=(await Promise.all((a==='ALL'?Object.keys(ids):[a]).map(q=>caps(q,limit,today)))).flat();
+       await preview(rows,{limit,today});
+     }else if(action==='pause'){
+       pending=null;
+       const a=(args[0]||'').toUpperCase(),id=args[1];
+       if(args.length!==2||!ids[a]||!idOK(id)){await say('ใช้ /pause BU1-4 เลขแคมเปญ');return true;}
+       const v=await lookup(a,id);
+       if(v.status!=='ACTIVE'){await say('แคมเปญนี้ไม่ได้เปิดอยู่ จึงไม่ต้องเปลี่ยน');return true;}
+       await preview([{account:a,id,name:safeName(v.name),cpm:null}],null);
+     }else if(action==='confirm'){
+       if(args.length!==1||!pending||pending.until<now()||args[0]!==pending.ref){await say('รหัสหมดอายุหรือไม่ตรง ให้สั่ง /pause หรือ /cpm ใหม่');return true;}
+       const job=pending;pending=null;
+       let allowed=new Set(job.rows.map(v=>v.id));
+       if(job.mode){
+         if(job.mode.today!==date(now())){await say('เปลี่ยนวันแล้ว ให้ดึง CPM ใหม่');return true;}
+         const accounts=[...new Set(job.rows.map(r=>r.account))];
+         const fresh=(await Promise.all(accounts.map(a=>caps(a,job.mode.limit,job.mode.today)))).flat();
+         allowed=new Set(fresh.map(x=>x.id));
+       }
+       const audit=[];
+       for(const row of job.rows){
+         let sent=false;
+         try{
+           if(!allowed.has(row.id)){audit.push(row.id+' · ไม่เข้าเกณฑ์ล่าสุด');continue;}
+           const cur=await lookup(row.account,row.id);
+           if(cur.status!=='ACTIVE'){audit.push(row.id+' · ไม่ได้เปิดอยู่');continue;}
+           sent=true;
+           await graph('/'+row.id,{method:'POST',body:JSON.stringify({status:'PAUSED'})},true);
+           const after=await lookup(row.account,row.id,true);
+           audit.push(row.id+(after.status==='PAUSED'?' · พักแล้ว ✅':' · ยังยืนยันสถานะไม่ได้'));
+         }catch(e){const denied=[10,200].includes(Number(e?.meta?.code));audit.push(row.id+(denied?' · Meta ปฏิเสธสิทธิ์จัดการแอด':sent?' · Meta ไม่ยืนยัน (ตรวจสถานะก่อนลองซ้ำ)':' · อ่านสิทธิ์หรือสถานะไม่ได้ ไม่ได้ส่งคำสั่ง'));if(e?.metaRate)break;}
+       }
+       await say('ผลพักแคมเปญ · '+audit.length+'/'+job.rows.length+' รายการ\n'+audit.join('\n'));
+     }
+   }catch(e){await say(e?.metaRate?'Meta จำกัดคำขอชั่วคราว จึงหยุดทำรายการต่อ':'ยังอ่านหรือยืนยันข้อมูล Meta ไม่สำเร็จ ไม่มีการพักจากข้อมูลที่อ่านไม่ได้');}
+   return true;
+ }
+}
+function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log, env=process.env}) {
+ if(env.TELEGRAM_COMMANDS_ENABLED!=='true')return;
+ const ids=Object.fromEntries(labels.map(a=>[a,env['TELEGRAM_AD_ACCOUNT_'+a.replace('-','')]]));
+ if(!labels.every(a=>idOK(ids[a]))||new Set(Object.values(ids)).size!==3){logger('TELEGRAM_CAMPAIGNS ACCOUNT_SCOPE_UNCONFIGURED');return;}
+ const file=path.join(dir,'telegram-campaign-offset.json');
+ let stop=false, fingerprint='',runner=null,offset=0;
+ const hash=(t)=>createHash('sha256').update(t).digest('hex');
+ async function api(token,method,data={}){
+   const r=await fetcher('https://api.telegram.org/bot'+token+'/'+method,{method:'POST',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify(data),signal:AbortSignal.timeout(method==='getUpdates'?22000:14000)});
+   const j=await r.json();
+   if(!r.ok||!j.ok)throw Object.assign(Error('Telegram API failed'),{code:j.error_code||r.status});
+   return j.result;
+ }
+ function readOffset(){
+   try{const j=JSON.parse(fs.readFileSync(file,'utf8'));return j.key===fingerprint&&Number.isSafeInteger(j.offset)&&j.offset>=0?j.offset:0;}
+   catch(e){if(e.code==='ENOENT')return 0;throw e;}
+ }
+ function saveOffset(v){
+   fs.mkdirSync(dir,{recursive:true,mode:0o700});
+   const tmp=file+'.tmp';
+   fs.writeFileSync(tmp,JSON.stringify({key:fingerprint,offset:v}),{mode:0o600});
+   fs.renameSync(tmp,file);offset=v;
+ }
+ let logged=null;
+ const note=(x)=>{if(logged!==x){logger('TELEGRAM_CAMPAIGNS '+x);logged=x;}};
+ async function loop(){
+   let delay=1000;
+   try{
+     const c=tgConfig(),owner=String(c.chat||'');
+     if(!/^[1-9]\d{3,19}$/.test(owner)||!/^\d+:[\w-]+$/.test(c.token||'')){note('PRIVATE_OWNER_UNCONFIGURED');delay=30000;return;}
+     const f=hash(c.token+'|'+owner);
+     if(fingerprint!==f||!runner){
+       const info=await api(c.token,'getWebhookInfo');
+       if(info.url){note('EXISTING_WEBHOOK_LEFT_UNCHANGED');delay=60000;return;}
+       const chat=await api(c.token,'getChat',{chat_id:owner});
+       if(chat.type!=='private'||String(chat.id)!==owner){note('PRIVATE_OWNER_NOT_VERIFIED');delay=60000;return;}
+       const bot=await api(c.token,'getMe');
+       fingerprint=f;offset=readOffset();
+       runner=createCommands({graph,owner,ids,send:(chat_id,text)=>api(c.token,'sendMessage',{chat_id,text:String(text).slice(0,3900)})});
+       note('READY @'+String(bot.username||'').replace(/[^a-zA-Z0-9_]/g,''));
+     }
+     const updates=await api(c.token,'getUpdates',{allowed_updates:['message'],offset,timeout:15,limit:20});
+     for(const u of updates){
+       if(!Number.isSafeInteger(u.update_id)||u.update_id<offset)continue;
+       saveOffset(u.update_id+1); // Never replay a potentially committed pause.
+       if(hash(tgConfig().token+'|'+String(tgConfig().chat||''))!==fingerprint)break;
+       const m=u.message;
+       if(m?.date*1000>=startedAt-1000)await runner(m);
+     }
+   }catch(e){if(e.code===409){note('OTHER_POLLER_DETECTED');delay=120000;runner=null;}else{note('TEMPORARY_API_OR_STORAGE_ERROR');delay=20000;}}
+   finally{if(!stop)setTimeout(loop,delay).unref();}
+ }
+ const startedAt=Date.now();
+ setTimeout(loop,2000).unref();
+ return ()=>{stop=true;};
+}
+module.exports={createCommands,installPolling,isOwner};
