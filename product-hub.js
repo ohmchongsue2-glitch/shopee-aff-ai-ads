@@ -204,7 +204,9 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
    const line=!x.links.length?name+'\nยังไม่ได้จับคู่แคมเปญ':name+
     '\nแอด '+(x.ads===null?'—':'฿'+fmt(x.ads))+' · '+pctLabel(spendPct)+
     '\n'+(x.metaRoas!==null?'ROAS '+x.metaRoas.toFixed(2)+'× · '+pctLabel(roasPct):
-     x.observedRoas!==null?'ROAS เฉพาะ '+x.metaCount+' แคม '+x.observedRoas.toFixed(2)+'× (ค่าแอด ฿'+fmt(x.observedSpend)+')':'ROAS —')+
+     x.metaPartial!==null&&x.ads>0?'ROAS รวมค่าแอด '+(x.metaPartial/x.ads).toFixed(2)+'× (ยอดซื้อยังไม่ครบ)':'ROAS —')+
+    (x.metaGross===null&&x.observedRoas!==null?'\nROAS เฉพาะ '+x.metaCount+' แคม '+x.observedRoas.toFixed(2)+'× (ค่าแอด ฿'+fmt(x.observedSpend)+')':'')+
+    (x.metaGross===null&&x.ads!==null&&x.ads>(x.observedSpend??0)?'\nค่าแอดแคมที่ยังไม่มียอดซื้อ ฿'+fmt(x.ads-(x.observedSpend??0)):'')+
     '\nมูลค่าซื้อ Meta '+(x.metaGross!==null?'฿'+fmt(x.metaGross):
      x.metaPartial!==null?'฿'+fmt(x.metaPartial)+' (เฉพาะ '+x.metaCount+' แคม'+(x.metaMissing?' · ขาด '+x.metaMissing+' แคม':' · ยังยืนยันรวมไม่ได้')+')':
      '—'+(x.metaMissing?' (ยังไม่มีข้อมูล '+x.metaMissing+' แคม)':''))+

@@ -64,7 +64,7 @@ const {createCommands}=require('./telegram-campaigns');
  assert.equal(partial.rows[0].metaGross,null);assert.equal(partial.rows[0].metaPartial,27000);assert.equal(partial.rows[0].metaMissing,1);assert.equal(partial.rows[0].metaRoas,null);assert.equal(partial.rows[0].observedRoas,2.25);assert.equal(partial.rows[0].observedSpend,12000);
  assert.equal(partial.campaigns.find(c=>c.key==='BU1-7:999999').metaGross,null);
  await hub.telegram({m:{text:'/roas heart'},owner:'554433',send:async(owner,body)=>{
-  assert.match(body,/มูลค่าซื้อ Meta ฿270\.00 \(เฉพาะ 1 แคม · ขาด 1 แคม\)/);assert.match(body,/ROAS เฉพาะ 1 แคม 2\.25× \(ค่าแอด ฿120\.00\)/);
+  assert.match(body,/มูลค่าซื้อ Meta ฿270\.00 \(เฉพาะ 1 แคม · ขาด 1 แคม\)/);assert.match(body,/ROAS เฉพาะ 1 แคม 2\.25× \(ค่าแอด ฿120\.00\)/);assert.match(body,/ROAS รวมค่าแอด 1\.13×/);assert.match(body,/ค่าแอดแคมที่ยังไม่มียอดซื้อ ฿120\.00/);
  }});
  const past={day:'2026-12-13',label:'นก',revenue:3146,paid:11,shipping:198,vat:205.81,cost:1102};
  assert.deepEqual(hub.importDaily([past,past]),{added:1,skipped:1});
