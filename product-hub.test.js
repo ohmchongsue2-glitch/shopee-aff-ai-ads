@@ -12,7 +12,7 @@ const {createCommands}=require('./telegram-campaigns');
   if(!a)return {id:u.pathname.slice(1),account_id:u.pathname==='/999999'?'333333':'111111'};
   if(fail&&a==='333333')throw Error('provider');
   if(u.pathname.endsWith('/campaigns'))return {data:[
-   {id:'888887',status:a==='111111'?'ACTIVE':'PAUSED'},
+   {id:a==='333333'?'999999':'444444',status:a==='111111'?'ACTIVE':'PAUSED'},
    {id:'888888',status:a==='222222'?'ARCHIVED':'ACTIVE'}]};
   if(!u.pathname.endsWith('/insights'))return {account_id:a,currency:'THB',timezone_name:'Asia/Bangkok'};
   const d=JSON.parse(u.searchParams.get('time_range')).since;
@@ -45,7 +45,7 @@ const {createCommands}=require('./telegram-campaigns');
  reopened.authorize('554433',send,()=>true);await reopened.tick();assert.equal(sent.length,prev+1);
  fail=false; spend='100.00'; value='300.00';
  clock=Date.parse('2026-12-14T09:00:15Z');await reopened.tick();
- assert.match(sent.at(-1).text,/ROAS 3\.00×/);assert.match(sent.at(-1).text,/แคมเปิดอยู่ 3 แคม \(BU1-4 2 · BU1-5 0 · BU1-7 1\)/);
+ assert.match(sent.at(-1).text,/ROAS 3\.00×/);assert.match(sent.at(-1).text,/แคมเปิดอยู่ 3 แคม \(BU1-4 2 · BU1-5 0 · BU1-7 1\)/);assert.match(sent.at(-1).text,/แคมที่ใช้เงินในวันที่รายงาน: 2 แคม \(เปิด 1 · ปิด 1\)/);
  spend='120.00'; value='270.00';clock=Date.parse('2026-12-14T10:00:15Z');await reopened.tick();
  assert.match(sent.at(-1).text,/↑ \+20\.0%/);assert.match(sent.at(-1).text,/ROAS 2\.25× · ↓ -25\.0%/);
  assert.match(sent.at(-1).text,/มูลค่าซื้อ Meta ฿540\.00/);

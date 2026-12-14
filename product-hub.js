@@ -127,16 +127,16 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
   activePending=Promise.all(accounts.map(async label=>{
    try{
     const a=env['TELEGRAM_AD_ACCOUNT_'+label.replace('-','')];if(!id(a))throw Error('scope');
-    const ids=new Set(),cursors=new Set();let cursor='',on=0;
+    const ids=new Set(),cursors=new Set(),enabled=new Set();let cursor='';
     for(let i=0;i<30;i++){
      const q=new URLSearchParams({fields:'id,status',limit:'250',...(cursor?{after:cursor}:{})});
      const j=await graph('/act_'+a+'/campaigns?'+q,{},true);
      if(!Array.isArray(j?.data))throw Error('data');
      for(const x of j.data){
       if(!id(x.id)||!['ACTIVE','PAUSED','ARCHIVED','DELETED'].includes(x.status)||ids.has(x.id))throw Error('row');
-      ids.add(x.id);if(x.status==='ACTIVE')on++;
+      ids.add(x.id);if(x.status==='ACTIVE')enabled.add(x.id);
      }
-     if(!j.paging?.next)return {label,on};
+     if(!j.paging?.next)return {label,on:enabled.size,ids,enabled};
      cursor=j.paging?.cursors?.after;if(typeof cursor!=='string'||!cursor||cursor.length>4096||cursors.has(cursor))throw Error('paging');cursors.add(cursor);
     }
     throw Error('paging');
@@ -159,6 +159,7 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
    return {...p,productSettings:{shipping:p.shipping,vat:p.vat,adVat:p.adVat},...calc({...p,...input?.settings},input,spend),input,partialSpend,metaGross,metaRoas,metaType,mapping,seen:matches.length,cpm:spend!==null&&imp?Math.round(spend*1000/imp):null};
   });
   return {date:d,at:new Date(a.at).toISOString(),hourly:s.hourly,accounts:a.accounts,rows,
+   spentRows:a.rows.filter(x=>x.spend>0).map(x=>({key:x.key,account:x.account})),
    unmapped:a.rows.filter(x=>!claimed.has(x.key)&&x.spend>0).reduce((t,x)=>({count:t.count+1,spend:t.spend+x.spend}),{count:0,spend:0}),
    campaigns:a.rows.map(x=>({...x,mapped:claimed.has(x.key)})).sort((x,y)=>y.spend-x.spend).slice(0,500),history:s.history.filter(x=>x.hour.startsWith(d)).slice(-24)};
  }
@@ -171,6 +172,17 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
    out+='\nแคมเปิดอยู่ '+(total===null?'นับรวมยังไม่ครบ':total+' แคม')+
     ' ('+live.map(x=>x.label+' '+(x.on===null?'—':x.on)).join(' · ')+')';
   }
+  const liveBy=new Map(live.map(x=>[x.label,x])),dayRows=r.spentRows??[];
+  function spending(rows){
+   const counts={on:0,off:0,unknown:0};
+   for(const c of rows){
+    const a=liveBy.get(c.account), id=c.key.split(':')[1];
+    if(!a?.ids?.has(id))counts.unknown++;
+    else if(a.enabled.has(id))counts.on++;else counts.off++;
+   }
+   return rows.length+' แคม (เปิด '+counts.on+' · ปิด '+counts.off+(counts.unknown?' · ไม่ทราบ '+counts.unknown:'')+')';
+  }
+  if(!key)out+='\nแคมที่ใช้เงินในวันที่รายงาน'+(r.accounts.some(x=>!x.ok)?' (ข้อมูลบางบัญชี)':'')+': '+spending(dayRows);
   const missing=r.accounts.filter(x=>!x.ok).map(x=>x.label);
   if(missing.length)out+='\nอ่าน Meta ไม่ครบ: '+missing.join(', ');
   if(!rows.length)out+='\nยังไม่มีสินค้าที่ตั้งค่าไว้';
@@ -185,7 +197,8 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
    const line=!x.links.length?name+'\nยังไม่ได้จับคู่แคมเปญ':name+
     '\nแอด '+(x.ads===null?'—':'฿'+fmt(x.ads))+' · '+pctLabel(spendPct)+
     '\nROAS '+(x.metaRoas===null?'—':x.metaRoas.toFixed(2)+'×')+' · '+pctLabel(roasPct)+
-    (x.metaGross===null?'':' · มูลค่าซื้อ Meta ฿'+fmt(x.metaGross));
+    (x.metaGross===null?'':' · มูลค่าซื้อ Meta ฿'+fmt(x.metaGross))+
+    '\nใช้เงิน '+spending(dayRows.filter(c=>x.links.includes(c.key)));
    if(out.length+line.length>3450){parts.push(out);out='Meta Ads รายสินค้า (ต่อ)';}out+=line;
   }
   if(!key&&r.unmapped.count)out+='\n\nแคมเปญมีค่าแอดที่ยังไม่ได้จับคู่ '+r.unmapped.count+' รายการ · ฿'+fmt(r.unmapped.spend);
