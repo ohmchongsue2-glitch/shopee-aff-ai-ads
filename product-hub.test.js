@@ -54,6 +54,12 @@ const {createCommands}=require('./telegram-campaigns');
  const routes={};hub.mount({get:(p,f)=>routes[p]=f,post:(p,f)=>routes[p]=f});
  const reply={status(n){this.code=n;return this},json(v){this.body=v;}};
  await routes['/api/product-hub']({query:{date:'2026-12-14'}},reply);assert.equal(reply.body.rows[0].gross,50000);
+ let fullTestSends=0;hub.authorize('554433',async(recipient,body)=>{
+  assert.equal(recipient,'554433');assert.match(body,/ทดสอบรายงานจริงนอกเวลา/);assert.match(body,/แคมที่ใช้เงินในวันที่รายงาน/);assert.doesNotMatch(body,/ต้นทุน/);
+  fullTestSends++;return {message_id:1000};
+ },()=>true);
+ await routes['/api/product-hub/report-test']({},reply);assert.equal(reply.body.sent,true);
+ await routes['/api/product-hub/report-test']({},reply);assert.equal(reply.code,400);assert.equal(fullTestSends,1);
  const past={day:'2026-12-13',label:'นก',revenue:3146,paid:11,shipping:198,vat:205.81,cost:1102};
  assert.deepEqual(hub.importDaily([past,past]),{added:1,skipped:1});
  const imported=(await hub.report('2026-12-13')).rows.find(x=>x.sku==='bird');assert.equal(imported.cost,110200);assert.equal(imported.ads,null);

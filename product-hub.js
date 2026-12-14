@@ -239,6 +239,26 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
   }catch(e){await say(e.known?e.message:'ระบบยังอ่านข้อมูลไม่สำเร็จ กรุณาลองใหม่');}return true;
  }
 
+ let lastReportTest=null,reportTestBusy=false;
+ async function sendReportTest(){
+  if(reportTestBusy||(lastReportTest!==null&&now()-lastReportTest<120000))throw err('เพิ่งส่งเทสต์ไป กรุณารอสองนาทีก่อนส่งอีกครั้ง');
+  const receiver=route;
+  if(!receiver?.verified()||!/^[1-9]\d{3,19}$/.test(receiver.owner))throw err('บอท Telegram ยังไม่พร้อม');
+  reportTestBusy=true;
+  try{
+   const [r,live]=await Promise.all([report(local(now()).slice(0,10)),currentlyOn()]);
+   if(route!==receiver||!receiver.verified())throw err('ตรวจสอบ Telegram ไม่สำเร็จ');
+   const parts=messages(r,null,null,live);
+   lastReportTest=now();
+   for(const p of parts){
+    if(route!==receiver||!receiver.verified())throw err('ยังยืนยันว่าข้อความไปครบไม่ได้');
+    const j=await receiver.send(receiver.owner,'ทดสอบรายงานจริงนอกเวลา\n'+p);
+    if(!Number.isInteger(j?.message_id))throw err('ยังยืนยันว่าข้อความไปครบไม่ได้ กรุณาตรวจในแชทก่อนส่งซ้ำ');
+   }
+   logger('PRODUCT_HUB FULL_REPORT_TEST_DELIVERED');
+   return {sent:true,parts:parts.length};
+  }finally{reportTestBusy=false;}
+ }
  const attempts=new Map();let sendingTest=false;
  async function previewTest(b){
   if(!sku(b.sku))throw err('เลือกสินค้าก่อน');
@@ -280,6 +300,7 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
   app.post('/api/product-hub/product',safe(q=>product(q.body||{})));
   app.post('/api/product-hub/sales',safe(q=>sale(q.body||{})));
   app.post('/api/product-hub/meta-preview',safe(q=>previewTest(q.body||{}).then(v=>({text:v.text}))));
+  app.post('/api/product-hub/report-test',safe(()=>sendReportTest()));
   app.post('/api/product-hub/meta-test',safe(q=>sendTest(q.body||{})));
   app.post('/api/product-hub/import',safe(q=>importDaily(q.body?.rows)));
   app.post('/api/product-hub/hourly',safe(q=>{if(typeof q.body?.enabled!=='boolean')throw err('ระบุเปิดหรือปิดรายงาน');update(s=>{s.hourly=q.body.enabled;});return {hourly:read().hourly};}));

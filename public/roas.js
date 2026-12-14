@@ -95,3 +95,10 @@ testSend.addEventListener('click',async()=>{const p=testParams;if(!p)return;test
  catch(e){testOut.textContent+='\n\n'+e.message;}
 });
 load();
+
+$('reportTest').addEventListener('click',async()=>{
+ const b=$('reportTest');b.disabled=true;b.textContent='กำลังส่งรายงานวันนี้…';
+ try{const r=await write('report-test',{});if(!r.sent)throw Error('ยังยืนยันผลการส่งไม่ได้');status('ส่งรายงานทดสอบวันนี้เข้า Telegram แล้ว');}
+ catch(e){status(e.message);}
+ finally{b.disabled=false;b.textContent='ส่งเทสต์รายงานวันนี้เข้า Telegram';}
+});
