@@ -21,7 +21,7 @@ function metaValues(input){
  return out;
 }
 const pct=(n,p)=>!Number.isFinite(n)||!Number.isFinite(p)||p<=0?null:100*(n/p-1);
-const pctLabel=v=>v===null?'เทียบไม่ได้':Math.abs(v)<0.05?'คงที่ 0%':(v>0?'↑ +':'↓ ')+v.toFixed(1)+'%';
+const pctLabel=v=>v===null?'🟡 ยังเทียบไม่ได้':Math.abs(v)<0.05?'➖ คงที่ 0%':(v>0?'📈 +':'📉 ')+v.toFixed(1)+'%';
 // User-provided first-offer prices (satang); editable per product.
 const initialOffer={wig:19900,fan:12900,lamp:19900,cupglass:19900};
 const offerOf=p=>Object.hasOwn(p,'offerPrice')?p.offerPrice:(Object.hasOwn(initialOffer,p.sku)?initialOffer[p.sku]:null);
@@ -216,10 +216,10 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
     margin='\nตามยอดชำระที่บันทึก: '+(x.profit>0?'กำไร ':x.profit<0?'ขาดทุน ':'เท่าทุน ')+
      '฿'+fmt(Math.abs(x.profit))+' ก่อนค่าใช้จ่ายอื่น';
    }
-   if(!x.offerBE) margin+='\nจุดคุ้มทุน: ยังไม่มีราคาโปรหรือต้นทุนที่ใช้คำนวณได้';
-   else if(rMain===null)margin+='\nจุดคุ้มทุน '+x.offerBE.toFixed(2)+'× · ยังประเมินไม่ได้';
+   if(!x.offerBE) margin+='\n🟡 จุดคุ้มทุน: ยังไม่มีราคาโปรหรือต้นทุนที่ใช้คำนวณได้';
+   else if(rMain===null)margin+='\n🟡 จุดคุ้มทุน '+x.offerBE.toFixed(2)+'× · ยังประเมินไม่ได้';
    else{
-    const delta=rMain-x.offerBE,di=Math.abs(delta)<0.005?'ใกล้จุดคุ้มทุน':delta>0?'เหนือจุดคุ้มทุน':'เสี่ยงขาดทุน';
+    const delta=rMain-x.offerBE,di=Math.abs(delta)<0.005?'➖ ใกล้จุดคุ้มทุน':delta>0?'🟢 เหนือจุดคุ้มทุน':'🔴 เสี่ยงขาดทุน';
     margin+='\nประมาณการจาก Meta: '+di+' · คุ้มทุน '+x.offerBE.toFixed(2)+'×'+
      (Math.abs(delta)<0.005?'':(' · ห่าง '+(delta>0?'+':'−')+Math.abs(delta).toFixed(2)+'×'))+
      ' (โปร 1 ชิ้น'+(x.metaGross===null?' · ยอดซื้อยังไม่ครบ':'')+')';

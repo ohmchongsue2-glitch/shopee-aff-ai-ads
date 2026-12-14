@@ -47,7 +47,7 @@ const {createCommands}=require('./telegram-campaigns');
  clock=Date.parse('2026-12-14T09:00:15Z');await reopened.tick();
  assert.match(sent.at(-1).text,/ROAS 3\.00×/);assert.match(sent.at(-1).text,/แคมเปิดอยู่ 3 แคม \(BU1-4 2 · BU1-5 0 · BU1-7 1\)/);assert.match(sent.at(-1).text,/แคมที่ใช้เงินในวันที่รายงาน: 2 แคม \(เปิด 1 · ปิด 1\)/);
  spend='120.00'; value='270.00';clock=Date.parse('2026-12-14T10:00:15Z');await reopened.tick();
- assert.match(sent.at(-1).text,/↑ \+20\.0%/);assert.match(sent.at(-1).text,/ROAS 2\.25× · ↓ -25\.0%/);
+ assert.match(sent.at(-1).text,/📈 \+20\.0%/);assert.match(sent.at(-1).text,/ROAS 2\.25× · 📉 -25\.0%/);
  assert.match(sent.at(-1).text,/มูลค่าซื้อ Meta ฿540\.00/);
  const after=sent.length;await reopened.tick();assert.equal(sent.length,after);
  
