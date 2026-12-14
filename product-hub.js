@@ -160,9 +160,10 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
    const metaPartial=known.length?known.reduce((sum,x)=>sum+x.meta[seenType],0):null;
    const metaGross=metaType?metaPartial:null;
    const metaRoas=metaGross!==null&&spend>0?metaGross/spend:null;
-   const observedRoas=metaGross===null&&metaPartial!==null&&spend>0?metaPartial/spend:null;
+   const observedSpend=known.length?known.reduce((sum,x)=>sum+x.spend,0):null;
+   const observedRoas=metaGross===null&&metaPartial!==null&&observedSpend>0?metaPartial/observedSpend:null;
    const mapping=createHash('sha256').update([...p.links].sort().join('|')).digest('hex').slice(0,20);
-   return {...p,productSettings:{shipping:p.shipping,vat:p.vat,adVat:p.adVat},...calc({...p,...input?.settings},input,spend),input,partialSpend,metaGross,metaPartial,metaMissing,metaCount:known.length,metaRoas,observedRoas,metaType,mapping,seen:matches.length,cpm:spend!==null&&imp?Math.round(spend*1000/imp):null};
+   return {...p,productSettings:{shipping:p.shipping,vat:p.vat,adVat:p.adVat},...calc({...p,...input?.settings},input,spend),input,partialSpend,metaGross,metaPartial,metaMissing,metaCount:known.length,metaRoas,observedRoas,observedSpend,metaType,mapping,seen:matches.length,cpm:spend!==null&&imp?Math.round(spend*1000/imp):null};
   });
   return {date:d,at:new Date(a.at).toISOString(),hourly:s.hourly,accounts:a.accounts,rows,
    spentRows:a.rows.filter(x=>x.spend>0).map(x=>({key:x.key,account:x.account})),
@@ -203,7 +204,7 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
    const line=!x.links.length?name+'\nยังไม่ได้จับคู่แคมเปญ':name+
     '\nแอด '+(x.ads===null?'—':'฿'+fmt(x.ads))+' · '+pctLabel(spendPct)+
     '\n'+(x.metaRoas!==null?'ROAS '+x.metaRoas.toFixed(2)+'× · '+pctLabel(roasPct):
-     x.observedRoas!==null?'ROAS เบื้องต้น '+x.observedRoas.toFixed(2)+'× (ยอดที่อ่านได้ ÷ ค่าแอดทั้งหมด)':'ROAS —')+
+     x.observedRoas!==null?'ROAS เฉพาะ '+x.metaCount+' แคม '+x.observedRoas.toFixed(2)+'× (ค่าแอด ฿'+fmt(x.observedSpend)+')':'ROAS —')+
     '\nมูลค่าซื้อ Meta '+(x.metaGross!==null?'฿'+fmt(x.metaGross):
      x.metaPartial!==null?'฿'+fmt(x.metaPartial)+' (เฉพาะ '+x.metaCount+' แคม'+(x.metaMissing?' · ขาด '+x.metaMissing+' แคม':' · ยังยืนยันรวมไม่ได้')+')':
      '—'+(x.metaMissing?' (ยังไม่มีข้อมูล '+x.metaMissing+' แคม)':''))+
