@@ -9,7 +9,7 @@
 <div class="grid">
 <section class="box"><h2>1. ตั้งสินค้าและผูกแคมเปญ</h2><form id="product" class="fields">
 <label>รหัสสินค้า<input name="sku" placeholder="bird" required pattern="[a-z0-9][a-z0-9_-]{0,19}"></label><label>ชื่อสินค้า<input name="name" required maxlength="60" placeholder="โมบายนก"></label>
-<label>ต้นทุน/ชิ้น (บาท)<input name="unitCost" type="number" min="0" step=".01" placeholder="ยังไม่ทราบ"></label><label>ค่าส่ง/ออเดอร์<input name="shipping" type="number" value="18" min="0" step=".01" required></label>
+<label>ต้นทุน/ชิ้น (บาท)<input name="unitCost" type="number" min="0" step=".01" placeholder="ยังไม่ทราบ"></label><label>ราคาโปรขาย 1 ชิ้น (บาท)<input name="offerPrice" type="number" min=".01" step=".01" placeholder="ใช้เทียบ ROAS คุ้มทุน"></label><label>ค่าส่ง/ออเดอร์<input name="shipping" type="number" value="18" min="0" step=".01" required></label>
 <label class="check"><input name="vat" type="checkbox" checked>หัก VAT 7/107 จากยอดขายที่รวม VAT แล้ว</label><label class="check"><input name="adVat" type="checkbox">บวก VAT ค่าแอดเมื่อยังไม่รวมและขอคืนไม่ได้</label>
 <label class="wide">แคมเปญ (หนึ่งรหัสต่อบรรทัด)<textarea name="links" placeholder="BU1-4:รหัสแคมเปญ"></textarea></label>
 <div class="wide"><button>บันทึกสินค้า</button> <button class="secondary" id="clear" type="button">สินค้าใหม่</button></div></form></section>

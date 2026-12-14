@@ -40,7 +40,7 @@ const {createCommands}=require('./telegram-campaigns');
  const reopened=createHub({dir,graph,env,now:()=>clock,logger:()=>{}});assert.equal((await reopened.report('2026-12-14')).rows[0].gross,50000);
  assert.equal((await reopened.report('2026-12-14')).history.length,1);
  assert.equal((await reopened.report('2026-12-14')).history[0].metric,'meta-v1');
- assert.doesNotMatch(sent.at(-1).text,/ต้นทุน/);
+ assert.doesNotMatch(sent.at(-1).text,/ต้นทุน ฿/);
  assert.match(sent.at(-1).text,/ยังไม่มีรอบชั่วโมงก่อน/);
  reopened.authorize('554433',send,()=>true);await reopened.tick();assert.equal(sent.length,prev+1);
  fail=false; spend='100.00'; value='300.00';
@@ -55,7 +55,7 @@ const {createCommands}=require('./telegram-campaigns');
  const reply={status(n){this.code=n;return this},json(v){this.body=v;}};
  await routes['/api/product-hub']({query:{date:'2026-12-14'}},reply);assert.equal(reply.body.rows[0].gross,50000);
  let fullTestSends=0;hub.authorize('554433',async(recipient,body)=>{
-  assert.equal(recipient,'554433');assert.match(body,/ทดสอบรายงานจริงนอกเวลา/);assert.match(body,/แคมที่ใช้เงินในวันที่รายงาน/);assert.doesNotMatch(body,/ต้นทุน/);
+  assert.equal(recipient,'554433');assert.match(body,/ทดสอบรายงานจริงนอกเวลา/);assert.match(body,/แคมที่ใช้เงินในวันที่รายงาน/);assert.doesNotMatch(body,/ต้นทุน ฿/);
   fullTestSends++;return {message_id:1000};
  },()=>true);
  await routes['/api/product-hub/report-test']({},reply);assert.equal(reply.body.sent,true);

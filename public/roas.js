@@ -9,7 +9,7 @@ const status=s=>{$('status').textContent=s;};
 let model=null,seq=0,csrf;
 async function json(url,opt={}){const r=await fetch(url,{cache:'no-store',...opt});if(r.status===401){location.replace('/login.html?next=roas');throw Error('กรุณาเข้าสู่ระบบ');}const d=await r.json();if(!r.ok)throw Error(d.error||'อ่านข้อมูลไม่สำเร็จ');return d;}
 async function write(path,b){if(!csrf)csrf=(await json('/api/auth/session')).csrf;return json('/api/product-hub/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(b)});}
-function fillProduct(p){for(const k of ['sku','name'])pf.elements[k].value=p[k];pf.elements.unitCost.value=p.unitCost===null?'':p.unitCost/100;pf.elements.shipping.value=p.productSettings.shipping/100;pf.elements.vat.checked=p.productSettings.vat;pf.elements.adVat.checked=p.productSettings.adVat;pf.elements.links.value=p.links.join('\n');}
+function fillProduct(p){for(const k of ['sku','name'])pf.elements[k].value=p[k];pf.elements.unitCost.value=p.unitCost===null?'':p.unitCost/100;pf.elements.offerPrice.value=p.offerPrice==null?'':p.offerPrice/100;pf.elements.shipping.value=p.productSettings.shipping/100;pf.elements.vat.checked=p.productSettings.vat;pf.elements.adVat.checked=p.productSettings.adVat;pf.elements.links.value=p.links.join('\n');}
 function fillSales(){
  const r=model?.rows.find(x=>x.sku===$('salesSku').value)?.input;
  sf.elements.gross.value=r?r.gross/100:'';sf.elements.orders.value=r?.orders??'';sf.elements.qty.value=r?.qty??'';sf.elements.cost.value=r?.cost==null?'':r.cost/100;
@@ -57,7 +57,7 @@ async function load(note){
 }
 const run=(form,fn)=>form.addEventListener('submit',async e=>{e.preventDefault();const b=form.querySelector('button');b.disabled=true;try{await fn();await load('บันทึกแล้ว');}catch(e){status(e.message);}finally{b.disabled=false;}});
 const input=(f,k)=>f.elements[k].value;
-run(pf,()=>write('product',{sku:input(pf,'sku'),name:input(pf,'name'),unitCost:input(pf,'unitCost')||null,shipping:input(pf,'shipping'),vat:pf.elements.vat.checked,adVat:pf.elements.adVat.checked,links:input(pf,'links').split(/\s+/).filter(Boolean)}));
+run(pf,()=>write('product',{sku:input(pf,'sku'),name:input(pf,'name'),unitCost:input(pf,'unitCost')||null,offerPrice:input(pf,'offerPrice')||null,shipping:input(pf,'shipping'),vat:pf.elements.vat.checked,adVat:pf.elements.adVat.checked,links:input(pf,'links').split(/\s+/).filter(Boolean)}));
 run(sf,()=>{if(!model||model.date!==$('date').value)throw Error('รอรายงานวันที่เลือกโหลดก่อน');return write('sales',{date:model.date,sku:input(sf,'sku'),gross:input(sf,'gross'),orders:input(sf,'orders'),qty:input(sf,'qty')||null,cost:input(sf,'cost')||null});});
 $('clear').addEventListener('click',()=>pf.reset());$('salesSku').addEventListener('change',fillSales);$('search').addEventListener('input',renderCampaigns);
 $('load').addEventListener('click',()=>load());$('date').addEventListener('change',()=>load());

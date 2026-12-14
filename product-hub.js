@@ -22,6 +22,15 @@ function metaValues(input){
 }
 const pct=(n,p)=>!Number.isFinite(n)||!Number.isFinite(p)||p<=0?null:100*(n/p-1);
 const pctLabel=v=>v===null?'เทียบไม่ได้':Math.abs(v)<0.05?'คงที่ 0%':(v>0?'↑ +':'↓ ')+v.toFixed(1)+'%';
+// User-provided first-offer prices (satang); editable per product.
+const initialOffer={wig:19900,fan:12900,lamp:19900,cupglass:19900};
+const offerOf=p=>Object.hasOwn(p,'offerPrice')?p.offerPrice:(Object.hasOwn(initialOffer,p.sku)?initialOffer[p.sku]:null);
+function offerBreakEven(p){
+ const gross=offerOf(p);
+ if(!gross||p.unitCost==null||!Number.isInteger(p.shipping))return null;
+ const pre=gross-(p.vat?Math.round(gross*7/107):0)-p.unitCost-p.shipping;
+ return pre>0?Math.ceil(gross/pre*(p.adVat?1.07:1)*100)/100:null;
+}
 function calc(p,s,ads){
  const gross=s?.gross??null,orders=s?.orders??null;
  const cost=s?s.cost??(orders===0?0:p.unitCost!==null&&s.qty!==null?p.unitCost*s.qty:null):null;
@@ -41,8 +50,8 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
  }
  function update(fn){const next=structuredClone(read());fn(next);fs.mkdirSync(dir,{recursive:true,mode:0o700});fs.writeFileSync(file+'.tmp',JSON.stringify(next),{mode:0o600});fs.renameSync(file+'.tmp',file);state=next;}
  async function product(b){
-  const key=clean(b.sku,24).toLowerCase(),name=clean(b.name,60),unitCost=cash(b.unitCost),shipping=cash(b.shipping);
-  if(!sku(key)||!name||!Array.isArray(b.links)||b.links.length>100||shipping===null||(b.unitCost!=null&&unitCost===null))throw err('กรอกชื่อ รหัส ต้นทุน และค่าส่งให้ถูกต้อง');
+  const key=clean(b.sku,24).toLowerCase(),name=clean(b.name,60),unitCost=cash(b.unitCost),shipping=cash(b.shipping),offerPrice=cash(b.offerPrice);
+  if(!sku(key)||!name||!Array.isArray(b.links)||b.links.length>100||shipping===null||(b.unitCost!=null&&unitCost===null)||(b.offerPrice!=null&&!offerPrice))throw err('กรอกชื่อ รหัส ต้นทุน และค่าส่งให้ถูกต้อง');
   const links=[...new Set(b.links)];if(links.some(x=>typeof x!=='string'||!/^BU1-[457]:\d{6,25}$/.test(x)))throw err('ใช้รูปแบบ BU1-4:รหัสแคมเปญ');
   const verified=new Set(Object.values(read().products).flatMap(x=>x.links));
   for(const link of links){
@@ -55,7 +64,7 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
   }
   update(s=>{if(!s.products[key]&&Object.keys(s.products).length>=80)throw err('ครบ 80 สินค้าแล้ว');
    if(Object.values(s.products).some(p=>p.sku!==key&&p.links.some(x=>links.includes(x))))throw err('รหัสแคมเปญนี้อยู่ในสินค้าอื่นแล้ว');
-   s.products[key]={sku:key,name,unitCost,shipping,vat:b.vat!==false,adVat:b.adVat===true,links};
+   s.products[key]={sku:key,name,unitCost,shipping,vat:b.vat!==false,adVat:b.adVat===true,links,...(Object.hasOwn(b,'offerPrice')?{offerPrice}:Object.hasOwn(s.products[key]??{},'offerPrice')?{offerPrice:s.products[key].offerPrice}:{})};
   });return read().products[key];
  }
  function sale(b){
@@ -163,7 +172,7 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
    const observedSpend=known.length?known.reduce((sum,x)=>sum+x.spend,0):null;
    const observedRoas=metaGross===null&&metaPartial!==null&&observedSpend>0?metaPartial/observedSpend:null;
    const mapping=createHash('sha256').update([...p.links].sort().join('|')).digest('hex').slice(0,20);
-   return {...p,productSettings:{shipping:p.shipping,vat:p.vat,adVat:p.adVat},...calc({...p,...input?.settings},input,spend),input,partialSpend,metaGross,metaPartial,metaMissing,metaCount:known.length,metaRoas,observedRoas,observedSpend,metaType,mapping,seen:matches.length,cpm:spend!==null&&imp?Math.round(spend*1000/imp):null};
+   return {...p,offerPrice:offerOf(p),offerBE:offerBreakEven(p),productSettings:{shipping:p.shipping,vat:p.vat,adVat:p.adVat},...calc({...p,...input?.settings},input,spend),input,partialSpend,metaGross,metaPartial,metaMissing,metaCount:known.length,metaRoas,observedRoas,observedSpend,metaType,mapping,seen:matches.length,cpm:spend!==null&&imp?Math.round(spend*1000/imp):null};
   });
   return {date:d,at:new Date(a.at).toISOString(),hourly:s.hourly,accounts:a.accounts,rows,
    spentRows:a.rows.filter(x=>x.spend>0).map(x=>({key:x.key,account:x.account})),
@@ -201,6 +210,20 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
    const before=prev?.rows.find(y=>y.sku===x.sku&&y.mapping===x.mapping);
    const spendPct=pct(x.ads,before?.ads),roasPct=before?.metaType===x.metaType?pct(x.metaRoas,before?.metaRoas):null;
    const name='\n\n'+x.name+' ['+x.sku+']';
+   const rMain=x.metaRoas??(x.metaPartial!==null&&x.ads>0?x.metaPartial/x.ads:null);
+   let margin='';
+   if(x.profit!==null){
+    margin='\nตามยอดชำระที่บันทึก: '+(x.profit>0?'กำไร ':x.profit<0?'ขาดทุน ':'เท่าทุน ')+
+     '฿'+fmt(Math.abs(x.profit))+' ก่อนค่าใช้จ่ายอื่น';
+   }
+   if(!x.offerBE) margin+='\nจุดคุ้มทุน: ยังไม่มีราคาโปรหรือต้นทุนที่ใช้คำนวณได้';
+   else if(rMain===null)margin+='\nจุดคุ้มทุน '+x.offerBE.toFixed(2)+'× · ยังประเมินไม่ได้';
+   else{
+    const delta=rMain-x.offerBE,di=Math.abs(delta)<0.005?'ใกล้จุดคุ้มทุน':delta>0?'เหนือจุดคุ้มทุน':'เสี่ยงขาดทุน';
+    margin+='\nประมาณการจาก Meta: '+di+' · คุ้มทุน '+x.offerBE.toFixed(2)+'×'+
+     (Math.abs(delta)<0.005?'':(' · ห่าง '+(delta>0?'+':'−')+Math.abs(delta).toFixed(2)+'×'))+
+     ' (โปร 1 ชิ้น'+(x.metaGross===null?' · ยอดซื้อยังไม่ครบ':'')+')';
+   }
    const line=!x.links.length?name+'\nยังไม่ได้จับคู่แคมเปญ':name+
     '\nแอด '+(x.ads===null?'—':'฿'+fmt(x.ads))+' · '+pctLabel(spendPct)+
     '\n'+(x.metaRoas!==null?'ROAS '+x.metaRoas.toFixed(2)+'× · '+pctLabel(roasPct):
@@ -210,7 +233,7 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
     '\nมูลค่าซื้อ Meta '+(x.metaGross!==null?'฿'+fmt(x.metaGross):
      x.metaPartial!==null?'฿'+fmt(x.metaPartial)+' (เฉพาะ '+x.metaCount+' แคม'+(x.metaMissing?' · ขาด '+x.metaMissing+' แคม':' · ยังยืนยันรวมไม่ได้')+')':
      '—'+(x.metaMissing?' (ยังไม่มีข้อมูล '+x.metaMissing+' แคม)':''))+
-    '\nใช้เงิน '+spending(dayRows.filter(c=>x.links.includes(c.key)));
+    '\nใช้เงิน '+spending(dayRows.filter(c=>x.links.includes(c.key)))+margin;
    if(out.length+line.length>3450){parts.push(out);out='Meta Ads รายสินค้า (ต่อ)';}out+=line;
   }
   if(!key&&r.unmapped.count)out+='\n\nแคมเปญมีค่าแอดที่ยังไม่ได้จับคู่ '+r.unmapped.count+' รายการ · ฿'+fmt(r.unmapped.spend);
