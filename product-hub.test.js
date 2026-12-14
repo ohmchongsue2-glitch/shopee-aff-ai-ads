@@ -6,14 +6,17 @@ const {createCommands}=require('./telegram-campaigns');
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hub-'));
  try{
  const env={TELEGRAM_AD_ACCOUNT_BU14:'111111',TELEGRAM_AD_ACCOUNT_BU15:'222222',TELEGRAM_AD_ACCOUNT_BU17:'333333'};
- let clock=Date.parse('2026-12-14T08:00:45Z'), fail=false, sent=[];
+ let clock=Date.parse('2026-12-14T08:00:45Z'), fail=false, spend='100.00', value='300.00', sent=[];
  const graph=async url=>{
   const u=new URL('https://example.test'+url), a=u.pathname.match(/act_(\d+)/)?.[1];
   if(!a)return {id:u.pathname.slice(1),account_id:u.pathname==='/999999'?'333333':'111111'};
   if(fail&&a==='333333')throw Error('provider');
+  if(u.pathname.endsWith('/campaigns'))return {data:[
+   {id:'888887',status:a==='111111'?'ACTIVE':'PAUSED'},
+   {id:'888888',status:a==='222222'?'ARCHIVED':'ACTIVE'}]};
   if(!u.pathname.endsWith('/insights'))return {account_id:a,currency:'THB',timezone_name:'Asia/Bangkok'};
   const d=JSON.parse(u.searchParams.get('time_range')).since;
-  return {data:a==='222222'?[]:[{campaign_id:a==='111111'?'444444':'999999',campaign_name:a,spend:'100.00',impressions:'1500',account_currency:'THB',date_start:d,date_stop:d}]};
+  return {data:a==='222222'?[]:[{campaign_id:a==='111111'?'444444':'999999',campaign_name:a,spend,action_values:[{action_type:'omni_purchase',value},{action_type:'purchase',value}],impressions:'1500',account_currency:'THB',date_start:d,date_stop:d}]};
  };
  const p={sku:'heart',name:'โมบายหัวใจ',unitCost:75,shipping:18,vat:true,adVat:false,links:['BU1-4:444444','BU1-7:999999']};
  const hub=createHub({dir,graph,env,now:()=>clock,logger:()=>{}});
@@ -36,14 +39,25 @@ const {createCommands}=require('./telegram-campaigns');
  hub.authorize('554433',send,()=>true);const prev=sent.length;await hub.tick();await hub.tick();assert.equal(sent.length,prev+1);
  const reopened=createHub({dir,graph,env,now:()=>clock,logger:()=>{}});assert.equal((await reopened.report('2026-12-14')).rows[0].gross,50000);
  assert.equal((await reopened.report('2026-12-14')).history.length,1);
+ assert.equal((await reopened.report('2026-12-14')).history[0].metric,'meta-v1');
+ assert.doesNotMatch(sent.at(-1).text,/ต้นทุน/);
+ assert.match(sent.at(-1).text,/ยังไม่มีรอบชั่วโมงก่อน/);
  reopened.authorize('554433',send,()=>true);await reopened.tick();assert.equal(sent.length,prev+1);
+ fail=false; spend='100.00'; value='300.00';
+ clock=Date.parse('2026-12-14T09:00:15Z');await reopened.tick();
+ assert.match(sent.at(-1).text,/ROAS 3\.00×/);assert.match(sent.at(-1).text,/แคมเปิดอยู่ 3 แคม \(BU1-4 2 · BU1-5 0 · BU1-7 1\)/);
+ spend='120.00'; value='270.00';clock=Date.parse('2026-12-14T10:00:15Z');await reopened.tick();
+ assert.match(sent.at(-1).text,/↑ \+20\.0%/);assert.match(sent.at(-1).text,/ROAS 2\.25× · ↓ -25\.0%/);
+ assert.match(sent.at(-1).text,/มูลค่าซื้อ Meta ฿540\.00/);
+ const after=sent.length;await reopened.tick();assert.equal(sent.length,after);
+ 
  const routes={};hub.mount({get:(p,f)=>routes[p]=f,post:(p,f)=>routes[p]=f});
  const reply={status(n){this.code=n;return this},json(v){this.body=v;}};
  await routes['/api/product-hub']({query:{date:'2026-12-14'}},reply);assert.equal(reply.body.rows[0].gross,50000);
  const past={day:'2026-12-13',label:'นก',revenue:3146,paid:11,shipping:198,vat:205.81,cost:1102};
  assert.deepEqual(hub.importDaily([past,past]),{added:1,skipped:1});
  const imported=(await hub.report('2026-12-13')).rows.find(x=>x.sku==='bird');assert.equal(imported.cost,110200);assert.equal(imported.ads,null);
- await runner({...m,text:'/hourly off'});assert.equal((await hub.report('2026-12-14')).hourly,false);
+ await runner({...m,date:Math.floor(clock/1000),text:'/hourly off'});assert.equal((await hub.report('2026-12-14')).hourly,false);
  console.log('product hub: math, stale/partial data, campaign ownership, dedupe, owner-only commands, daily storage, route and hourly restart passed');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});

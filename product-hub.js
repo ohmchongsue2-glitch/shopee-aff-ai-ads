@@ -10,6 +10,18 @@ const sku=x=>typeof x==='string'&&/^[a-z0-9][a-z0-9_-]{0,19}$/.test(x)&&!['const
 const clean=(x,n=80)=>String(x??'').replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,n);
 const err=m=>Object.assign(Error(m),{known:true});
 const fmt=n=>n==null?'—':(n/100).toLocaleString('th-TH',{minimumFractionDigits:2,maximumFractionDigits:2});
+const metaTypes=['omni_purchase','purchase','onsite_conversion.purchase','onsite_conversion.messaging_purchase'];
+function metaValues(input){
+ const out={};
+ if(!Array.isArray(input))return out;
+ for(const type of metaTypes){
+  const v=input.filter(x=>x?.action_type===type);
+  if(v.length===1&&cash(v[0].value)!==null)out[type]=cash(v[0].value);
+ }
+ return out;
+}
+const pct=(n,p)=>!Number.isFinite(n)||!Number.isFinite(p)||p<=0?null:100*(n/p-1);
+const pctLabel=v=>v===null?'เทียบไม่ได้':Math.abs(v)<0.05?'คงที่ 0%':(v>0?'↑ +':'↓ ')+v.toFixed(1)+'%';
 function calc(p,s,ads){
  const gross=s?.gross??null,orders=s?.orders??null;
  const cost=s?s.cost??(orders===0?0:p.unitCost!==null&&s.qty!==null?p.unitCost*s.qty:null):null;
@@ -91,12 +103,12 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
      if(String(m.account_id)!==a||m.currency!=='THB'||m.timezone_name!=='Asia/Bangkok')throw Error('scope');
      const rows=[],seen=new Set(),cursors=new Set();let cursor='';
      for(let i=0;i<8;i++){
-      const j=await get('/act_'+a+'/insights',{level:'campaign',time_range:JSON.stringify({since:d,until:d}),fields:'campaign_id,campaign_name,spend,impressions,account_currency,date_start,date_stop',limit:'200',...(cursor?{after:cursor}:{})});
+      const j=await get('/act_'+a+'/insights',{level:'campaign',time_range:JSON.stringify({since:d,until:d}),fields:'campaign_id,campaign_name,spend,impressions,account_currency,date_start,date_stop,action_values',use_unified_attribution_setting:'true',limit:'200',...(cursor?{after:cursor}:{})});
       if(!Array.isArray(j?.data))throw Error('data');
       for(const x of j.data){
        const spend=cash(x.spend),imp=int(x.impressions);
        if(x.date_start!==d||x.date_stop!==d||x.account_currency!=='THB'||spend===null||imp===null||!id(x.campaign_id)||seen.has(x.campaign_id))throw Error('row');
-       seen.add(x.campaign_id);rows.push({key:label+':'+x.campaign_id,account:label,name:clean(x.campaign_name),spend,imp});
+       seen.add(x.campaign_id);rows.push({key:label+':'+x.campaign_id,account:label,name:clean(x.campaign_name),spend,imp,meta:metaValues(x.action_values)});
       }
       if(!j.paging?.next)return{label,ok:true,rows};
       cursor=j.paging?.cursors?.after;if(typeof cursor!=='string'||!cursor||cursor.length>4096||cursors.has(cursor))throw Error('paging');cursors.add(cursor);
@@ -108,6 +120,30 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
   })();
   pending.set(d,job);try{return await job;}finally{pending.delete(d);}
  }
+ let activeCache=null,activePending=null;
+ async function currentlyOn(){
+  if(activeCache&&now()-activeCache.at<90000)return activeCache.data;
+  if(activePending)return activePending;
+  activePending=Promise.all(accounts.map(async label=>{
+   try{
+    const a=env['TELEGRAM_AD_ACCOUNT_'+label.replace('-','')];if(!id(a))throw Error('scope');
+    const ids=new Set(),cursors=new Set();let cursor='',on=0;
+    for(let i=0;i<30;i++){
+     const q=new URLSearchParams({fields:'id,status',limit:'250',...(cursor?{after:cursor}:{})});
+     const j=await graph('/act_'+a+'/campaigns?'+q,{},true);
+     if(!Array.isArray(j?.data))throw Error('data');
+     for(const x of j.data){
+      if(!id(x.id)||!['ACTIVE','PAUSED','ARCHIVED','DELETED'].includes(x.status)||ids.has(x.id))throw Error('row');
+      ids.add(x.id);if(x.status==='ACTIVE')on++;
+     }
+     if(!j.paging?.next)return {label,on};
+     cursor=j.paging?.cursors?.after;if(typeof cursor!=='string'||!cursor||cursor.length>4096||cursors.has(cursor))throw Error('paging');cursors.add(cursor);
+    }
+    throw Error('paging');
+   }catch{return {label,on:null};}
+  }));
+  try{const data=await activePending;activeCache={at:now(),data};return data;}finally{activePending=null;}
+ }
  async function report(d){
   if(!day(d)||d>local(now()).slice(0,10))throw err('เลือกวันที่ไม่เกินวันนี้');
   const a=await ads(d),s=read(),by=new Map(a.rows.map(x=>[x.key,x])),status=new Map(a.accounts.map(x=>[x.label,x.ok&&x.hasRows])),claimed=new Set();
@@ -115,24 +151,45 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
    p.links.forEach(x=>claimed.add(x));const matches=p.links.map(x=>by.get(x)).filter(Boolean),partialSpend=matches.length?matches.reduce((t,x)=>t+x.spend,0):null;
    const spend=p.links.length&&p.links.every(x=>status.get(x.split(':')[0]))?(partialSpend??0):null;
    const imp=matches.reduce((t,x)=>t+x.imp,0),input=s.sales[d+'/'+p.sku]??null;
-   return {...p,productSettings:{shipping:p.shipping,vat:p.vat,adVat:p.adVat},...calc({...p,...input?.settings},input,spend),input,partialSpend,seen:matches.length,cpm:spend!==null&&imp?Math.round(spend*1000/imp):null};
+   const active=matches.filter(x=>x.spend>0||x.imp>0||Object.keys(x.meta).length>0);
+   const metaType=spend!==null&&active.length?metaTypes.find(k=>active.every(x=>Object.hasOwn(x.meta,k)))??null:null;
+   const metaGross=metaType?active.reduce((sum,x)=>sum+x.meta[metaType],0):null;
+   const metaRoas=metaGross!==null&&spend>0?metaGross/spend:null;
+   const mapping=createHash('sha256').update([...p.links].sort().join('|')).digest('hex').slice(0,20);
+   return {...p,productSettings:{shipping:p.shipping,vat:p.vat,adVat:p.adVat},...calc({...p,...input?.settings},input,spend),input,partialSpend,metaGross,metaRoas,metaType,mapping,seen:matches.length,cpm:spend!==null&&imp?Math.round(spend*1000/imp):null};
   });
   return {date:d,at:new Date(a.at).toISOString(),hourly:s.hourly,accounts:a.accounts,rows,
+   unmapped:a.rows.filter(x=>!claimed.has(x.key)&&x.spend>0).reduce((t,x)=>({count:t.count+1,spend:t.spend+x.spend}),{count:0,spend:0}),
    campaigns:a.rows.map(x=>({...x,mapped:claimed.has(x.key)})).sort((x,y)=>y.spend-x.spend).slice(0,500),history:s.history.filter(x=>x.hour.startsWith(d)).slice(-24)};
  }
- function messages(r,key){
+ function messages(r,key,hour=null,live=[]){
   const rows=r.rows.filter(x=>!key||x.sku===key);
   if(key&&!rows.length)throw err('ไม่พบรหัสสินค้านี้');
-  let out='แอดรายสินค้า '+r.date+' · '+local(Date.parse(r.at)).slice(11,16)+' น. (ยอดสะสม)';const parts=[];
+  let out='Meta Ads รายสินค้า '+r.date+' · '+local(Date.parse(r.at)).slice(11,16)+' น. (สะสมวันนี้)';const parts=[];
+  if(live.length){
+   const total=live.every(x=>x.on!==null)?live.reduce((n,x)=>n+x.on,0):null;
+   out+='\nแคมเปิดอยู่ '+(total===null?'นับรวมยังไม่ครบ':total+' แคม')+
+    ' ('+live.map(x=>x.label+' '+(x.on===null?'—':x.on)).join(' · ')+')';
+  }
   const missing=r.accounts.filter(x=>!x.ok).map(x=>x.label);
   if(missing.length)out+='\nอ่าน Meta ไม่ครบ: '+missing.join(', ');
   if(!rows.length)out+='\nยังไม่มีสินค้าที่ตั้งค่าไว้';
+  const h=hour||local(Date.parse(r.at)).slice(0,13);
+  const prior=new Date(Date.parse(h+':00:00Z')-3600000).toISOString().slice(0,13);
+  const prev=r.history.find(x=>x.hour===prior&&x.metric==='meta-v1');
+  out+=prev?'\n% เทียบรอบ '+prior.slice(11,13)+':00 น.':'\nยังไม่มีรอบชั่วโมงก่อนให้เทียบ';
   for(const x of rows){
-   const line='\n\n'+x.name+' ['+x.sku+']\nแอด ฿'+fmt(x.ads)+(x.ads===null&&x.partialSpend!==null?' (เจอบางส่วน ฿'+fmt(x.partialSpend)+')':'')+
-    ' · ยอดชำระ ฿'+fmt(x.gross)+' · ROAS '+(x.roas===null?'—':x.roas.toFixed(2)+'x')+'\nต้นทุน ฿'+fmt(x.cost)+' · เหลือ ฿'+fmt(x.profit);
-   if(out.length+line.length>3450){parts.push(out);out='สรุปรายสินค้า (ต่อ)';}out+=line;
+   const before=prev?.rows.find(y=>y.sku===x.sku&&y.mapping===x.mapping);
+   const spendPct=pct(x.ads,before?.ads),roasPct=before?.metaType===x.metaType?pct(x.metaRoas,before?.metaRoas):null;
+   const name='\n\n'+x.name+' ['+x.sku+']';
+   const line=!x.links.length?name+'\nยังไม่ได้จับคู่แคมเปญ':name+
+    '\nแอด '+(x.ads===null?'—':'฿'+fmt(x.ads))+' · '+pctLabel(spendPct)+
+    '\nROAS '+(x.metaRoas===null?'—':x.metaRoas.toFixed(2)+'×')+' · '+pctLabel(roasPct)+
+    (x.metaGross===null?'':' · มูลค่าซื้อ Meta ฿'+fmt(x.metaGross));
+   if(out.length+line.length>3450){parts.push(out);out='Meta Ads รายสินค้า (ต่อ)';}out+=line;
   }
-  return [...parts,out+'\n\n— = ข้อมูลยังไม่ครบ\n'+base()];
+  if(!key&&r.unmapped.count)out+='\n\nแคมเปญมีค่าแอดที่ยังไม่ได้จับคู่ '+r.unmapped.count+' รายการ · ฿'+fmt(r.unmapped.spend);
+  return [...parts,out+'\n\n— = ข้อมูลไม่ครบหรือยังไม่มีมูลค่าซื้อจาก Meta\nยอดซื้อที่ Meta นับ ไม่ใช่ยอดรับเงินจริง\n'+base()];
  }
  let route=null,busy=false,timer=null,retry=0;
  function authorize(owner,send,verified){route={owner,send,verified};if(!timer){timer=setInterval(()=>void tick(),45000);timer.unref();}}
@@ -142,9 +199,9 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
   const receiver=route;busy=true;
   try{
    const s=read();if(!s.hourly||s.last===h||!Object.keys(s.products).length)return;
-   const r=await report(t.slice(0,10)),list=messages(r);
+   const [r,live]=await Promise.all([report(t.slice(0,10)),currentlyOn()]),list=messages(r,null,h,live);
    if(route!==receiver||!receiver.verified()||!read().hourly)return;
-   update(x=>{x.last=h;x.history=[...x.history,{hour:h,rows:r.rows.map(({name,ads,gross,roas,profit})=>({name,ads,gross,roas,profit}))}].slice(-744);});
+   update(x=>{x.last=h;x.history=[...x.history,{hour:h,metric:'meta-v1',rows:r.rows.map(({sku,name,ads,gross,roas,profit,mapping,metaRoas,metaType})=>({sku,name,ads,gross,roas,profit,mapping,metaRoas,metaType}))}].slice(-744);});
    for(const m of list){if(route!==receiver||!receiver.verified())return;await receiver.send(receiver.owner,m);}
    logger('PRODUCT_HUB HOURLY_DELIVERED');
   }catch{retry=now()+120000;logger('PRODUCT_HUB HOURLY_TEMPORARY_ERROR');}finally{busy=false;}
@@ -164,7 +221,7 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
     await say('อัปเดตยอดชำระสะสมวันนี้ '+a[0]+' ฿'+fmt(s.gross)+' · '+s.orders+' ออเดอร์ (แทนยอดเดิม)');
    }else{
     if(a.length>2||(day(a[0])&&a.length!==1))throw err('ใช้ /roas [รหัสสินค้า] [YYYY-MM-DD]');
-    for(const x of messages(await report(day(a[0])?a[0]:a[1]||today),day(a[0])?null:a[0]?.toLowerCase()))await say(x);
+    for(const x of messages(await report(day(a[0])?a[0]:a[1]||today),day(a[0])?null:a[0]?.toLowerCase(),null,await currentlyOn()))await say(x);
    }
   }catch(e){await say(e.known?e.message:'ระบบยังอ่านข้อมูลไม่สำเร็จ กรุณาลองใหม่');}return true;
  }
