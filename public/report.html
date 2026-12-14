@@ -40,7 +40,7 @@
 <section class="panel"><h2>สรุปรายสินค้า</h2><p class="muted">กดชื่อสินค้าเพื่อดูกราฟและยอดรายวัน</p><div class="scroll"><table class="pdrow"><thead><tr><th>สินค้า</th><th>ค่าแอด</th><th>ยอดรับจริง</th><th>ออเดอร์จ่ายแล้ว</th><th>ค่าแอด / ออเดอร์</th></tr></thead><tbody id="products"></tbody></table></div><p id="prodHint" class="muted"></p><details id="mapping"><summary>จับคู่แคมเปญ Meta กับสินค้า</summary><p class="muted">พิมพ์ชื่อสินค้าให้ตรงกับไฟล์ยอดขาย แล้วกด Enter หรือแตะนอกช่อง แคมเปญที่ยังไม่จับคู่จะไม่ถูกนับรวมกับสินค้าตัวใด</p><div id="campaignMap"></div></details></section>
 <section class="panel" id="productDetail"><div class="controls"><label>มุมมองสินค้า<select id="productSelect"><option value="">รวมทุกสินค้า</option></select></label><label>ตั้งแต่<input type="date" id="from"></label><label>ถึง<input type="date" id="to"></label><label class="check"><input type="checkbox" id="vat"> บวก VAT ค่าแอด 7% (หากยังไม่รวมและใช้เครดิตภาษีไม่ได้)</label></div><p id="coverage" class="muted"></p><div class="grid" id="cards"></div></section>
 <section class="panel" id="tierCost"><h2>ต้นทุนสินค้าตามยอดออเดอร์</h2>
-<p class="muted">รวมออเดอร์ชำระแล้วที่เป็นสินค้าและยอดเดียวกัน กรอกต้นทุนต่อชิ้น และจำนวนชิ้นต่อออเดอร์เมื่อไฟล์ไม่มีจำนวน ระบบรวมให้ตามจำนวนออเดอร์ในช่วงที่เลือก</p>
+<p class="muted">รวมออเดอร์ชำระแล้วที่เป็นสินค้าและยอดเดียวกัน ระบบใช้ต้นทุนที่เคยกรอกกับสินค้าและยอดเดียวกันทุกครั้งที่วางใหม่ ถ้าขาดจำนวนชิ้น จะเติมจากออเดอร์ยอดเดียวกันเมื่อจำนวนตรงกัน หากยังไม่มีข้อมูลหรือจำนวนไม่ตรงกัน ให้กรอกเอง</p>
 <div class="scroll"><table class="pdrow"><thead><tr><th>สินค้า</th><th>ยอดต่อออเดอร์</th><th>ออเดอร์</th><th>ชิ้น/ออเดอร์ (ที่ขาด)</th><th>ต้นทุน/ชิ้น</th><th>รวมชิ้น</th><th>ต้นทุนรวม</th></tr></thead><tbody id="tierCostRows"></tbody></table></div>
 <p class="muted status" id="tierCostStatus" aria-live="polite"></p></section>
 <section class="panel" id="shippingSummary"><h2>สรุปยอดหลังค่าส่งและค่าแอด</h2>
@@ -50,7 +50,16 @@
 <div class="controls" style="margin-top:10px"><label>ค่าแอดเพิ่ม (บาท)<input id="extraAds" type="text" inputmode="decimal" maxlength="18" placeholder="เช่น 1,756.28" aria-describedby="extraAdsHelp extraAdsStatus" autocomplete="off"></label></div>
 <p id="extraAdsHelp" class="muted">กรอกยอดจากบัญชีหรือแคมเปญที่ยังไม่รวมเท่านั้น ระบบบวกตามยอดที่กรอก ไม่บวก VAT เพิ่มในช่องนี้</p><p id="extraAdsStatus" class="muted" aria-live="polite"></p>
 <p class="muted status" id="costScope" aria-live="polite"></p><div class="grid" id="costCards"></div>
+<div class="controls" style="margin-top:12px"><button type="button" id="saveDailyReport">บันทึกยอดรายวัน</button></div>
+<p id="dailyHistoryStatus" class="muted" aria-live="polite">เลือกวันเดียวและสินค้าหนึ่งตัว แล้วกดบันทึก ถ้าชุดมีสินค้าเดียว ไม่ต้องเลือกซ้ำ</p>
 </section>
+<section class="panel"><h2>ประวัติรายวันแยกสินค้า</h2>
+<p class="muted">เก็บเฉพาะยอดสรุปในเบราว์เซอร์เครื่องนี้ ไม่เก็บชื่อลูกค้าและไม่ซิงก์ข้ามเครื่อง ค่าแอดรวมทุกสินค้าไม่ถูกนำมาบันทึกเป็นค่าแอดรายสินค้า</p>
+<div class="controls"><label>วันที่ในประวัติ <input type="date" id="dailyHistoryDate"></label><label>สินค้าในประวัติ <select id="dailyHistoryProduct"><option value="">ทุกสินค้า</option></select></label></div>
+<div class="grid" style="margin:12px 0"><article class="card"><span>กำไรรวมตามตัวกรอง</span><strong id="dailyProfitTotal">—</strong></article></div>
+<p class="muted" id="dailyProfitNote" aria-live="polite"></p>
+<div class="scroll"><table><thead><tr><th>วันที่</th><th>สินค้า</th><th>จ่ายแล้ว</th><th>ยอดชำระ</th><th>VAT ขาย</th><th>ค่าส่ง</th><th>ค่าแอด</th><th>ต้นทุน</th><th>เหลือ</th></tr></thead><tbody id="dailyHistoryRows"></tbody></table></div>
+<p id="dailyHistoryHint" class="muted" aria-live="polite"></p></section>
 <section class="panel"><h2>เทียบรายวัน</h2><p class="key"><b>ค่าแอด</b><b>ยอดรับจริง</b></p><div class="chart" id="chart"></div><p class="muted" id="chartHint"></p></section>
 <section class="panel"><h2>ตัวเลขรายวัน</h2><div class="scroll"><table><thead><tr><th>วันที่</th><th>ค่าแอด</th><th>ยอดรับจริง</th><th>ออเดอร์จ่ายแล้ว</th><th>ยอดขาย ÷ ค่าแอด</th></tr></thead><tbody id="rows"></tbody></table></div><p class="muted">อัตรายอดขาย ÷ ค่าแอดใช้ยอดรวมตามช่วง ไม่ใช่ยอดที่ Meta ระบุว่ามาจากโฆษณา ค่าแอดต่อออเดอร์ใช้ยอดรวมเช่นกัน ส่วนต่างยังไม่หักต้นทุนสินค้า ค่าส่ง หรือค่าธรรมเนียม</p></section>
-<p class="muted" style="margin-top:12px">ไฟล์ CSV และรายงานที่โหลดอยู่ในเบราว์เซอร์เครื่องนี้ ค่าแอดจาก Meta ดึงเมื่อกดปุ่ม ไม่ดึงเบื้องหลัง</p></main><script src="/report-board.js?v=meta-paste-both-fields"></script></html>
+<p class="muted" style="margin-top:12px">ไฟล์ CSV และรายงานที่โหลดอยู่ในเบราว์เซอร์เครื่องนี้ ค่าแอดจาก Meta ดึงเมื่อกดปุ่ม ไม่ดึงเบื้องหลัง</p></main><script src="/report-board.js?v=order-history-profit-total-20261213"></script></html>
