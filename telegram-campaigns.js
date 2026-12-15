@@ -33,11 +33,11 @@ const pinnedGuide=[
  'เปิดแอด BU1-4 เลขแคมเปญ',
  'ปิดแอด BU1-4 เลขแคมเปญ',
  'ปิดแคมที่25 — ให้บอททวนชื่อแคมลำดับ 25 ก่อนพัก',
- 'ยืนยัน รหัส — ภายใน 5 นาที · ยกเลิก — ไม่เปลี่ยนแอด',
+ 'แตะ พักแคม / เปิดแคม เพื่อยืนยัน หรือ ยกเลิก · ปุ่มมีอายุ 5 นาที',
  'ใช้ BU1-4 / BU1-5 / BU1-7 · พิมพ์เลขอย่างเดียวไม่เปลี่ยนสถานะแอด',
  '/help — ดูทุกคำสั่ง · /pin — ปักหมุดอีกครั้ง'
 ].join('\n');
-const pinRequestedUntil=Date.parse('2026-12-15T04:35:00Z');
+const pinRequestedUntil=Date.parse('2026-12-15T04:50:00Z');
 
 // Plain Thai requests are read-only aliases, never another path to write commands.
 function readOnlyAlias(input, ms) {
@@ -71,7 +71,7 @@ function readOnlyAlias(input, ms) {
  return {text:'/ads '+(accounts[0]||'all')+' '+when,product:false};
 }
 
-function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=Date.now, code=()=>randomBytes(4).toString('hex'), logger=()=>{}}) {
+function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=Date.now, code=()=>randomBytes(4).toString('hex'), logger=()=>{}, botId=null}) {
  ids=Object.freeze(Object.fromEntries(labels.map(a=>[a,ids?.[a]])));
  if(!labels.every(a=>idOK(ids[a]))||new Set(Object.values(ids)).size!==3)throw Error('Campaign command account scope invalid');
  let pending=null,listing=null;
@@ -125,16 +125,20 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
    const active=new Set(campaigns.filter(x=>x.status==='ACTIVE'&&idOK(x.id)).map(x=>x.id));
    return above.filter(x=>active.has(x.id));
  }
- const say=(s)=>send(owner,s);
- function preview(rows, mode, target='PAUSED') {
+ const say=(s,keyboard)=>send(owner,s,keyboard);
+ async function preview(rows, mode, target='PAUSED') {
    if(!rows.length){pending=null;return say('ไม่พบแคมเปญที่ยังเปิดและเกินเกณฑ์ในรายงานนี้');}
    if(rows.length>25){pending=null;return say('พบเกิน 25 รายการ ให้เลือกเช็กทีละบัญชีก่อนพัก');}
-   const ref=code();
-   const verb=target==='ACTIVE'?'เปิด':'พัก';
-   pending={ref,rows,mode,target,until:now()+300000};
-   return say('ยังไม่ได้'+verb+'แอด ต้องยืนยัน '+rows.length+' แคมเปญ\n'+
-    rows.map(x=>x.account+' · '+x.name+' · '+x.id+(x.cpm===null?'':' · CPM ฿'+th(x.cpm))).join('\n')+
-    '\n\nยืนยันด้วย /confirm '+ref+' ภายใน 5 นาที');
+   const ref=code(),verb=target==='ACTIVE'?'เปิด':'พัก';
+   const job={ref,rows,mode,target,until:now()+300000,messageId:null};
+   pending=job;
+   const button=!mode&&rows.length===1&&botId!==null;
+   const first='ยังไม่ได้'+verb+'แอด ต้องยืนยัน '+rows.length+' แคมเปญ\n'+
+    rows.map(x=>x.account+' · '+x.name+' · '+x.id+(x.cpm===null?'':' · CPM ฿'+th(x.cpm))).join('\n');
+   const msg=await say(first+(button?'\n\nตรวจชื่อแล้วแตะปุ่มภายใน 5 นาที':'\n\nยืนยันด้วย /confirm '+ref+' ภายใน 5 นาที'),button?
+     [[{text:'✅ '+verb+'แคม',callback_data:'act:yes:'+ref},{text:'ยกเลิก',callback_data:'act:no:'+ref}]]:undefined);
+   if(button&&pending===job&&Number.isSafeInteger(msg?.message_id)&&String(msg.chat?.id)===owner&&msg.chat?.type==='private')job.messageId=msg.message_id;
+   return msg;
  }
 
  const keywords={bird:'นำเข้า',heart:'หัวใจ',cupglass:'แก้ว',cup:'ถ้วย',lamp:'led',fan:'พัดลม',wig:'วิก'};
@@ -354,6 +358,25 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
    return true;
  };
  Object.defineProperty(run,'checkBirdCampaigns',{value:()=>campaignCommand('/campaigns นก',{liveTest:true})});
+ Object.defineProperty(run,'onButton',{value:async(query,{answer,remove})=>{
+   const pick=/^act:(yes|no):([a-f0-9]{8})$/.exec(query?.data??'');
+   const msg=query?.message;
+   if(!pick||!botId||String(query?.from?.id)!==owner||query.from.is_bot===true||msg?.chat?.type!=='private'||
+      String(msg.chat.id)!==owner||String(msg.from?.id)!==String(botId)||msg.from?.is_bot!==true||
+      !Number.isSafeInteger(msg.message_id)||typeof query.id!=='string'||!query.id)return false;
+   const matched=()=>!!pending&&pending.until>now()&&pending.messageId===msg.message_id&&pending.ref===pick[2]&&!pending.mode&&pending.rows.length===1;
+   if(!matched()){
+     await answer(query.id,'ปุ่มหมดอายุหรือมีรายการใหม่แล้ว').catch(()=>{});
+     await remove(owner,msg.message_id).catch(()=>{});
+     return true;
+   }
+   await answer(query.id,pick[1]==='yes'?'รับการยืนยันแล้ว':'รับการยกเลิกแล้ว').catch(()=>{});
+   if(!matched())return true;
+   try{
+     await run({text:pick[1]==='yes'?'/confirm '+pick[2]:'/cancel',date:Math.floor(now()/1000),chat:msg.chat,from:query.from});
+   }finally{await remove(owner,msg.message_id).catch(()=>{});}
+   return true;
+ }});
  return run;
 }
 function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log, env=process.env, hub=null}) {
@@ -407,7 +430,7 @@ function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log
        if(chat.type!=='private'||String(chat.id)!==owner){note('PRIVATE_OWNER_NOT_VERIFIED');delay=60000;return;}
        const bot=await api(c.token,'getMe');
        fingerprint=f;offset=readOffset();
-       const send=(chat_id,text)=>api(c.token,'sendMessage',{chat_id,text:String(text).slice(0,3900),link_preview_options:{is_disabled:true}});
+       const send=(chat_id,text,keyboard)=>api(c.token,'sendMessage',{chat_id,text:String(text).slice(0,3900),link_preview_options:{is_disabled:true},...(keyboard?{reply_markup:{inline_keyboard:keyboard}}:{})});
        const pinGuide=async()=>{
          if(hash(tgConfig().token+'|'+String(tgConfig().chat||''))!==f)throw Error('Telegram owner changed');
          let record=readPin(f);
@@ -429,7 +452,7 @@ function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log
          savePin({...record,pinned:true,version});
          logger('TELEGRAM_CAMPAIGNS GUIDE_PINNED');
        };
-       runner=createCommands({graph,owner,ids,send,hub,pinGuide,logger});
+       runner=createCommands({graph,owner,ids,send,hub,pinGuide,logger,botId:bot.id});
        if(hub)hub.authorize(owner,send,()=>!stop&&Boolean(runner)&&hash(tgConfig().token+'|'+String(tgConfig().chat||''))===f);
        note('READY @'+String(bot.username||'').replace(/[^a-zA-Z0-9_]/g,'')+' (pause/resume with confirmation; numbered campaign report)');
        // One-time, owner-requested read-only production check. No admin commands or ad writes.
@@ -455,11 +478,15 @@ function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log
          catch{logger('TELEGRAM_CAMPAIGNS GUIDE_PIN_NOT_CONFIRMED');}
        }
      }
-     const updates=await api(c.token,'getUpdates',{allowed_updates:['message'],offset,timeout:15,limit:20});
+     const updates=await api(c.token,'getUpdates',{allowed_updates:['message','callback_query'],offset,timeout:15,limit:20});
      for(const u of updates){
        if(!Number.isSafeInteger(u.update_id)||u.update_id<offset)continue;
        saveOffset(u.update_id+1); // Never replay a potentially committed pause.
        if(hash(tgConfig().token+'|'+String(tgConfig().chat||''))!==fingerprint)break;
+       if(u.callback_query){
+         await runner.onButton(u.callback_query,{answer:(id,text)=>api(c.token,'answerCallbackQuery',{callback_query_id:id,text}),remove:(chat_id,message_id)=>api(c.token,'editMessageReplyMarkup',{chat_id,message_id,reply_markup:{inline_keyboard:[]}})});
+         continue;
+       }
        const m=u.message;
        // Fresh read-only campaign requests can survive a brief deployment; never replay state-changing commands.
        const survive=typeof m?.text==='string'&&/^\/campaigns(?:@[A-Za-z0-9_]+)?(?:[ \t]+[^\r\n]*)?$/i.test(m.text.trim());
