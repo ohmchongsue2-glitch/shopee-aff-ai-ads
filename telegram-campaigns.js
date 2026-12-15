@@ -157,7 +157,7 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
      s.rows.slice(start,end).map((x,i)=>(start+i+1)+'. '+safeName(x.name)+' ['+x.account+']'+(x.keywordOnly?' · ยังไม่จับคู่':'')+'\nแอด '+unit(x.spend)+' · ซื้อ Meta '+unit(x.metaGross)+' · เริ่มแชท '+count(chatCount(x))+' · ROAS '+ratio(x.metaRoas)).join('\n\n')+
      '\n\nพิมพ์เลขเพื่อดูรายละเอียด'+(end<s.rows.length?' · ถัดไป':'')+(start?' · ก่อนหน้า':'')+'\n— = ไม่มีข้อมูล ไม่ใช่ 0 · ยอด Meta ไม่ใช่ยอดรับเงินจริง');
  }
- async function campaignCommand(raw){
+ async function campaignCommand(raw,{liveTest=false}={}){
    const nav=/^(?:(?:แคม(?:เปญ)?|ข้อ)\s*)?([1-9]\d{0,3})$/.exec(raw);
    if(nav||raw==='ถัดไป'||raw==='ก่อนหน้า'){
      if(!listing||listing.until<=now()){const expired=!!listing;listing=null;if(!expired&&nav&&!/^(?:แคม|ข้อ)/.test(raw))return false;await say('ขอรายการแคมเปญใหม่ด้วย /campaigns ก่อนครับ');return true;}
@@ -217,11 +217,11 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
    })):v.campaigns.filter(x=>(!acct||x.account===acct)&&(x.spend>0||x.metaGross!==null||chatCount(x)!==null));
    const rows=candidates.sort((a,b)=>(b.spend??-1)-(a.spend??-1)||a.key.localeCompare(b.key));
    const bad=[...new Set([...v.accounts.filter(x=>!x.ok&&(!acct||x.label===acct)).map(x=>x.label),...live.filter(x=>!x.ok).map(x=>x.account)])];
-   if(!rows.length){await say((bad.length?'ยังตรวจได้ไม่ครบ ('+bad.join(', ')+') · ':'')+(sku?'ไม่พบแคมเปญของสินค้านี้ที่เปิดอยู่':'ไม่พบแคมเปญที่มีข้อมูลในช่วงนี้'));return true;}
+   if(!rows.length){await say((liveTest?'ทดสอบรายงานถ้วยส้ม · ':'')+(bad.length?'ยังตรวจได้ไม่ครบ ('+bad.join(', ')+') · ':'')+(sku?'ไม่พบแคมเปญของสินค้านี้ที่เปิดอยู่':'ไม่พบแคมเปญที่มีข้อมูลในช่วงนี้'));return true;}
    listing={rows,page:0,day:d,onlyOn:!!sku,candidates:rows.filter(x=>x.keywordOnly).length,label:p?.name||scope||'ทุกบัญชี',bad,truncated:!sku&&v.spentRows.length>v.campaigns.filter(x=>x.spend>0).length,until:now()+life};
    await pageCampaigns();return true;
  }
- return async function run(m) {
+ const run=async function run(m) {
    if(!isOwner(m,owner)||!Number.isInteger(m.date)||Math.abs(now()/1000-m.date)>240) return false;
    let raw=typeof m.text==='string'?m.text.trim():'';
    if(raw.length>220||/[\r\n]/.test(raw))return false;
@@ -319,7 +319,9 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
      }
    }catch(e){await say(e?.metaRate?'Meta จำกัดคำขอชั่วคราว จึงหยุดทำรายการต่อ':'ยังอ่านหรือยืนยันข้อมูล Meta ไม่สำเร็จ ไม่ได้เปลี่ยนสถานะจากข้อมูลที่อ่านไม่ได้');}
    return true;
- }
+ };
+ Object.defineProperty(run,'checkCupCampaigns',{value:()=>campaignCommand('/campaigns ถ้วยส้ม',{liveTest:true})});
+ return run;
 }
 function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log, env=process.env, hub=null}) {
  if(env.TELEGRAM_COMMANDS_ENABLED!=='true')return;
@@ -327,7 +329,7 @@ function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log
  if(!labels.every(a=>idOK(ids[a]))||new Set(Object.values(ids)).size!==3){logger('TELEGRAM_CAMPAIGNS ACCOUNT_SCOPE_UNCONFIGURED');return;}
  const file=path.join(dir,'telegram-campaign-offset.json');
  const pinFile=path.join(dir,'telegram-campaign-guide.json');
- let pinInitAttempted=false;
+ let pinInitAttempted=false,liveCupCheckAttempted=false;
  function readPin(key){
    try{const j=JSON.parse(fs.readFileSync(pinFile,'utf8'));return j.key===key&&Number.isSafeInteger(j.id)&&j.id>0?j:null;}
    catch(e){if(e.code==='ENOENT')return null;throw e;}
@@ -397,6 +399,23 @@ function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log
        runner=createCommands({graph,owner,ids,send,hub,pinGuide});
        if(hub)hub.authorize(owner,send,()=>!stop&&Boolean(runner)&&hash(tgConfig().token+'|'+String(tgConfig().chat||''))===f);
        note('READY @'+String(bot.username||'').replace(/[^a-zA-Z0-9_]/g,'')+' (pause/resume with confirmation; numbered campaign report)');
+       // One-time, owner-requested read-only production check. No admin commands or ad writes.
+       const liveCheckTime=Date.now();
+       if(!liveCupCheckAttempted&&bot.username==='Xhud_bot'&&hub?.report&&
+          liveCheckTime>=Date.parse('2026-12-15T03:55:00Z')&&liveCheckTime<Date.parse('2026-12-15T04:08:00Z')){
+         liveCupCheckAttempted=true;
+         void (async()=>{
+           const once=path.join(dir,'telegram-cup-live-check-20261215.flag');
+           try{
+             fs.mkdirSync(dir,{recursive:true,mode:0o700});
+             fs.closeSync(fs.openSync(once,'wx',0o600));
+           }catch(e){if(e.code!=='EEXIST')logger('TELEGRAM_CAMPAIGNS CUP_LIVE_CHECK_STORAGE_ERROR');return;}
+           try{
+             const ok=await runner.checkCupCampaigns();
+             if(ok)logger('TELEGRAM_CAMPAIGNS CUP_LIVE_CHECK_DELIVERED');
+           }catch{logger('TELEGRAM_CAMPAIGNS CUP_LIVE_CHECK_FAILED');}
+         })();
+       }
        if(!pinInitAttempted&&bot.username==='Xhud_bot'&&Date.now()<pinRequestedUntil){
          pinInitAttempted=true;
          try{if(!readPin(f)?.pinned)await pinGuide();}
