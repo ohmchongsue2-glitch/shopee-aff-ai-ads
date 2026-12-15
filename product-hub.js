@@ -38,7 +38,7 @@ function metaValues(input){
 const pct=(n,p)=>!Number.isFinite(n)||!Number.isFinite(p)||p<=0?null:100*(n/p-1);
 const pctLabel=v=>v===null?'🟡 ยังเทียบไม่ได้':Math.abs(v)<0.05?'➖ คงที่ 0%':(v>0?'📈 +':'📉 ')+v.toFixed(1)+'%';
 // User-provided first-offer prices (satang); editable per product.
-const initialOffer={wig:19900,fan:12900,lamp:19900,cupglass:19900};
+const initialOffer={bird:19900,wig:19900,fan:12900,lamp:19900,cupglass:19900};
 const offerOf=p=>Object.hasOwn(p,'offerPrice')?p.offerPrice:(Object.hasOwn(initialOffer,p.sku)?initialOffer[p.sku]:null);
 function offerBreakEven(p){
  const gross=offerOf(p);
@@ -60,7 +60,14 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
  let state;
  function read(){
   if(state)return state;
-  try{const j=JSON.parse(fs.readFileSync(file,'utf8'));if(j.v!==1||!j.products||!j.sales||!Array.isArray(j.history))throw Error('bad state');return state=j;}
+  try{const j=JSON.parse(fs.readFileSync(file,'utf8'));if(j.v!==1||!j.products||!j.sales||!Array.isArray(j.history))throw Error('bad state');
+   // Apply the confirmed offer to existing saved state once. The next ordinary save
+   // persists this marker and preserves any subsequent manual offer edits.
+   if(j.products.bird?.sku==='bird'&&j.birdOfferDec15_2026!==true){
+    j.products.bird.offerPrice=19900;
+    j.birdOfferDec15_2026=true;
+   }
+   return state=j;}
   catch(e){if(e.code!=='ENOENT')throw e;return state={v:1,products:{},sales:{},hourly:true,last:'',history:[]};}
  }
  function update(fn){const next=structuredClone(read());fn(next);fs.mkdirSync(dir,{recursive:true,mode:0o700});fs.writeFileSync(file+'.tmp',JSON.stringify(next),{mode:0o600});fs.renameSync(file+'.tmp',file);state=next;}
