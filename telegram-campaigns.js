@@ -16,6 +16,7 @@ const help=['คำสั่งแอด Meta (เฉพาะแชตส่ว
   'พิมพ์ได้เลย: ค่าแอดวันนี้ · เช็กค่าแอด BU1-4 เมื่อวาน · ค่าแอดนก · ROAS แยกสินค้า',
  '/cpm all 200  ดูรายชื่อ CPM เกินเกณฑ์เพื่อเลือกพัก', '/pause BU1-4 เลขแคมเปญ  เตรียมพักตัวเดียว',
   '/resume BU1-4 เลขแคมเปญ  เตรียมเปิดตัวเดียว',
+  '/campaigns [สินค้า/บัญชี] [เมื่อวาน]  ดูแคมตามลำดับ เช่น /campaigns นก · พิมพ์ 1 ดูรายละเอียด · พิมพ์ ถัดไป ดูหน้าต่อไป',
   'พิมพ์ได้เลย: ปิดแอด BU1-4 เลขแคมเปญ · เปิดแอด BU1-4 เลขแคมเปญ',
   '/confirm รหัส  ยืนยันการเปิดหรือพัก (ครั้งเดียวใน 5 นาที) · /cancel ยกเลิก'].join('\n');
 
@@ -54,7 +55,7 @@ function readOnlyAlias(input, ms) {
 function createCommands({graph, send, owner, ids, hub=null, now=Date.now, code=()=>randomBytes(4).toString('hex')}) {
  ids=Object.freeze(Object.fromEntries(labels.map(a=>[a,ids?.[a]])));
  if(!labels.every(a=>idOK(ids[a]))||new Set(Object.values(ids)).size!==3)throw Error('Campaign command account scope invalid');
- let pending=null;
+ let pending=null,listing=null;
  const get=(p)=>graph(p,{},true);
  const params=(p,v)=>p+'?'+new URLSearchParams(v).toString();
  async function paged(p,q){
@@ -116,10 +117,69 @@ function createCommands({graph, send, owner, ids, hub=null, now=Date.now, code=(
     rows.map(x=>x.account+' · '+x.name+' · '+x.id+(x.cpm===null?'':' · CPM ฿'+th(x.cpm))).join('\n')+
     '\n\nยืนยันด้วย /confirm '+ref+' ภายใน 5 นาที');
  }
+
+ const productKeys={นก:'bird',โมบายนก:'bird',โมบายรูปนก:'bird',หัวใจ:'heart',โมบายหัวใจ:'heart',แก้ว:'cupglass',ถ้วย:'cup',พัดลม:'fan',วิก:'wig',วิกผม:'wig',โคมไฟ:'lamp',led:'lamp'};
+ const keywords={bird:'นำเข้า',heart:'หัวใจ',cupglass:'แก้ว',cup:'ถ้วย',lamp:'led',fan:'พัดลม',wig:'วิก'};
+ const unit=n=>n==null?'—':'฿'+th(n/100);
+ const count=n=>n==null?'—':n.toLocaleString('th-TH');
+ const ratio=n=>n==null?'—':n.toFixed(2)+'×';
+ const chatCount=x=>x.actions?.['onsite_conversion.messaging_conversation_started_7d']??null;
+ const nPage=8,life=15*60000;
+ function pageCampaigns(){
+   const s=listing,start=s.page*nPage,end=Math.min(start+nPage,s.rows.length);
+   const hint=s.bad.length?'\nอ่านไม่สำเร็จ: '+s.bad.join(', '):'';
+   return say('📊 แคมเปญ '+s.label+' · '+s.day+' (เวลาไทย)\nเรียงตามค่าแอด · '+(start+1)+'–'+end+' จาก '+s.rows.length+
+     (s.truncated?' (แสดงจากรายงานสูงสุด 500 แคม)':'')+hint+'\n\n'+
+     s.rows.slice(start,end).map((x,i)=>(start+i+1)+'. '+safeName(x.name)+' ['+x.account+']\nแอด '+unit(x.spend)+' · ซื้อ Meta '+unit(x.metaGross)+' · เริ่มแชท '+count(chatCount(x))+' · ROAS '+ratio(x.metaRoas)).join('\n\n')+
+     '\n\nพิมพ์เลขเพื่อดูรายละเอียด'+(end<s.rows.length?' · ถัดไป':'')+(start?' · ก่อนหน้า':'')+'\n— = ไม่มีข้อมูล ไม่ใช่ 0 · ยอด Meta ไม่ใช่ยอดรับเงินจริง');
+ }
+ async function campaignCommand(raw){
+   const nav=/^(?:(?:แคม(?:เปญ)?|ข้อ)\s*)?([1-9]\d{0,3})$/.exec(raw);
+   if(nav||raw==='ถัดไป'||raw==='ก่อนหน้า'){
+     if(!listing||listing.until<=now()){const expired=!!listing;listing=null;if(!expired&&nav&&!/^(?:แคม|ข้อ)/.test(raw))return false;await say('ขอรายการแคมเปญใหม่ด้วย /campaigns ก่อนครับ');return true;}
+     if(!nav){
+       const p=listing.page+(raw==='ถัดไป'?1:-1);
+       if(p<0||p*nPage>=listing.rows.length)await say('ไม่มีหน้า'+raw+'แล้ว');
+       else{listing.page=p;await pageCampaigns();}
+       return true;
+     }
+     const n=Number(nav[1]),x=listing.rows[n-1];
+     if(!x){await say('เลือกเลข 1–'+listing.rows.length+' จากรายการล่าสุด');return true;}
+     const chats=chatCount(x),cp=chats>0?x.spend/chats:null;
+     await say(n+'. '+safeName(x.name)+'\n'+x.account+' · แคมเปญ ID '+x.key.split(':')[1]+' · '+listing.day+
+       '\nค่าแอด '+unit(x.spend)+'\nมูลค่าซื้อที่ Meta นับ '+unit(x.metaGross)+'\nเริ่มสนทนา '+count(chats)+' แชท · '+unit(cp)+'/แชท\nROAS '+ratio(x.metaRoas)+
+       '\n\n— = ไม่มีข้อมูล ไม่ใช่ 0 · ไม่ใช่ยอดรับเงินจริง');
+     return true;
+   }
+   const cmd=/^\/campaigns(?:@[A-Za-z0-9_]+)?(?:\s+(.+))?$/i.exec(raw);
+   const thai=/^(?:ขอ|ดู|เช็ก|เช็ค|สรุป)?\s*(?:(?:ลาย|ราย)?ละเอียด|รายงาน|รายการ|รายชื่อ|ลิสต์)\s*(?:แต่ละ\s*|ราย\s*|ทุก\s*)?แคม(?:เป[ญน]|แปน)?\s*(.*)$/i.exec(raw);
+   if(!cmd&&!thai)return false;
+   listing=null;
+   if(!hub?.report){await say('ยังไม่พร้อมอ่านรายงานแคมเปญ');return true;}
+   let scope=(cmd?.[1]??thai?.[1]??'').trim().toLowerCase();
+   const past=/\s*เมื่อวาน$/.test(scope);
+   scope=scope.replace(/\s*(?:วันนี้|เมื่อวาน)$/,'').trim();
+   if(thai)scope=scope.replace(/(?:\s+|^)(?:(?:ยอดใช้เงิน|ค่าแอด|ยอดขาย|ข้อความ|จำนวนแชท|roas)[ \t]*)+$/i,'').trim();
+   const acct=labels.includes(scope.toUpperCase())?scope.toUpperCase():null;
+   const sku=Object.hasOwn(productKeys,scope)?productKeys[scope]:Object.values(productKeys).includes(scope)?scope:null;
+   if(!acct&&!sku&&!['','all','ทั้งหมด','ทุกบัญชี'].includes(scope)){await say('ใช้ /campaigns นก หรือ /campaigns BU1-4 หรือ /campaigns all');return true;}
+   const d=date(now(),past?-1:0),v=await hub.report(d);
+   const p=sku?v.rows.find(x=>x.sku===sku):null,links=new Set(p?.links??[]);
+   const kw=sku?keywords[sku]:null;
+   const candidates=v.campaigns.filter(x=>x.spend>0||x.metaGross!==null||chatCount(x)!==null);
+   const rows=candidates.filter(x=>(!acct||x.account===acct)&&(!sku||links.has(x.key)||(!x.mapped&&kw&&x.name.toLowerCase().includes(kw))))
+     .sort((a,b)=>b.spend-a.spend||a.key.localeCompare(b.key));
+   const bad=v.accounts.filter(x=>!x.ok&&(!acct||x.label===acct)).map(x=>x.label);
+   if(!rows.length){await say((bad.length?'ยังตรวจได้ไม่ครบ ('+bad.join(', ')+') · ':'')+'ไม่พบแคมเปญที่มีข้อมูลในช่วงนี้');return true;}
+   listing={rows,page:0,day:d,label:p?.name||scope||'ทุกบัญชี',bad,truncated:v.spentRows.length>v.campaigns.filter(x=>x.spend>0).length,until:now()+life};
+   await pageCampaigns();return true;
+ }
  return async function run(m) {
    if(!isOwner(m,owner)||!Number.isInteger(m.date)||Math.abs(now()/1000-m.date)>240) return false;
    let raw=typeof m.text==='string'?m.text.trim():'';
    if(raw.length>220||/[\r\n]/.test(raw))return false;
+   try { if(await campaignCommand(raw))return true; }
+   catch {await say('ดึงรายงานแคมเปญจาก Meta ไม่สำเร็จ ลองใหม่อีกครั้ง');return true;}
    const colloquial=/^(?:ปิด|พัก)(?:แอด|แคม(?:เปญ)?)?(?:[ \t]+(BU1-[457]|all))?[ \t]*CPM[ \t]*(?:เกิน|>|มากกว่า)[ \t]*([0-9]+(?:\.[0-9]{1,2})?)(?:[ \t]*บาท)?$/i.exec(raw);
    const alias=readOnlyAlias(raw,now());
    if(colloquial)raw='/cpm '+(colloquial[1]||'all')+' '+colloquial[2];
@@ -248,7 +308,7 @@ function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log
        const send=(chat_id,text)=>api(c.token,'sendMessage',{chat_id,text:String(text).slice(0,3900),link_preview_options:{is_disabled:true}});
        runner=createCommands({graph,owner,ids,send,hub});
        if(hub)hub.authorize(owner,send,()=>!stop&&Boolean(runner)&&hash(tgConfig().token+'|'+String(tgConfig().chat||''))===f);
-       note('READY @'+String(bot.username||'').replace(/[^a-zA-Z0-9_]/g,'')+' (pause/resume with confirmation)');
+       note('READY @'+String(bot.username||'').replace(/[^a-zA-Z0-9_]/g,'')+' (pause/resume with confirmation; numbered campaign report)');
      }
      const updates=await api(c.token,'getUpdates',{allowed_updates:['message'],offset,timeout:15,limit:20});
      for(const u of updates){
