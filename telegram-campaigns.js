@@ -128,7 +128,7 @@ function createCommands({graph, send, owner, ids, hub=null, now=Date.now, code=(
        const r=await hub.report(alias.day),p=r.rows.find(x=>x.sku===alias.sku);
        if(!p){await say('ยังไม่พบสินค้านี้ในรายงาน Meta');return true;}
        const n=v=>typeof v==='number'&&Number.isFinite(v);
-       const amount=v=>'฿'+th(v);
+       const amount=v=>'฿'+th(v/100); // Product Hub uses integer satang.
        const hasSpend=n(p.ads),gross=n(p.metaGross)?p.metaGross:p.metaPartial,complete=n(p.metaGross);
        const roas=hasSpend&&p.ads>0&&n(gross)?(gross/p.ads).toFixed(2)+'×'+(complete?'':' (ยอดซื้อยังไม่ครบ)'):'—';
        const at=new Intl.DateTimeFormat('th-TH',{timeZone:'Asia/Bangkok',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(r.at));
