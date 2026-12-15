@@ -69,7 +69,7 @@ function readOnlyAlias(input, ms) {
  return {text:'/ads '+(accounts[0]||'all')+' '+when,product:false};
 }
 
-function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=Date.now, code=()=>randomBytes(4).toString('hex')}) {
+function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=Date.now, code=()=>randomBytes(4).toString('hex'), logger=()=>{}}) {
  ids=Object.freeze(Object.fromEntries(labels.map(a=>[a,ids?.[a]])));
  if(!labels.every(a=>idOK(ids[a]))||new Set(Object.values(ids)).size!==3)throw Error('Campaign command account scope invalid');
  let pending=null,listing=null;
@@ -183,11 +183,12 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
    const acct=labels.includes(scope.toUpperCase())?scope.toUpperCase():null;
    const sku=Object.hasOwn(productKeys,scope)?productKeys[scope]:Object.values(productKeys).includes(scope)?scope:null;
    if(!acct&&!sku&&!['','all','ทั้งหมด','ทุกบัญชี'].includes(scope)){await say('ใช้ /campaigns นก หรือ /campaigns BU1-4 หรือ /campaigns all');return true;}
+   if(!liveTest){await say('รับคำสั่งแล้ว กำลังดึง'+(sku?'แคมที่เปิดอยู่':'รายงานแคมเปญ')+'จาก Meta ครับ');logger('TELEGRAM_CAMPAIGNS REPORT_ACK_SENT');}
    const d=date(now(),past?-1:0);
    const activeFor=async account=>{
      try{
        const a=ids[account];
-       const data=await paged('/act_'+a+'/campaigns',{fields:'id,name,status,effective_status',limit:'250'},30);
+       const data=await paged('/act_'+a+'/campaigns',{fields:'id,name,status,effective_status',effective_status:'["ACTIVE","IN_PROCESS","WITH_ISSUES"]',limit:'250'},12);
        const seen=new Set();
        for(const c of data){
          if(!idOK(c.id)||typeof c.name!=='string'||!['ACTIVE','PAUSED','ARCHIVED','DELETED'].includes(c.status)||seen.has(c.id))throw Error('bad status');
@@ -196,7 +197,12 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
        return {account,ok:true,rows:data.filter(c=>c.status==='ACTIVE')};
      }catch{return {account,ok:false,rows:[]};}
    };
-   const [v,live]=await Promise.all([hub.report(d),sku?Promise.all(labels.map(activeFor)):[]]);
+   const timeout=(p,alt,ms)=>new Promise(resolve=>{
+     const t=setTimeout(()=>resolve(alt),ms);t?.unref?.();
+     Promise.resolve(p).then(v=>{clearTimeout(t);resolve(v);},()=>{clearTimeout(t);resolve(alt);});
+   });
+   const fallbacks={rows:[],campaigns:[],spentRows:[],accounts:labels.map(label=>({label,ok:false}))};
+   const [v,live]=await Promise.all([timeout(hub.report(d),fallbacks,22000),sku?Promise.all(labels.map(account=>timeout(activeFor(account),{account,ok:false,rows:[]},22000))):[]]);
    const p=sku?v.rows.find(x=>x.sku===sku):null,links=new Set(p?.links??[]);
    const claimed=new Set(v.rows.flatMap(x=>x.links??[])),kw=sku?keywords[sku]:null;
    const reports=new Map(v.campaigns.map(x=>[x.key,x]));
@@ -213,7 +219,7 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
    const bad=[...new Set([...v.accounts.filter(x=>!x.ok&&(!acct||x.label===acct)).map(x=>x.label),...live.filter(x=>!x.ok).map(x=>x.account)])];
    if(!rows.length){await say((liveTest?'ทดสอบรายงานถ้วยส้ม · ':'')+(bad.length?'ยังตรวจได้ไม่ครบ ('+bad.join(', ')+') · ':'')+(sku?'ไม่พบแคมเปญของสินค้านี้ที่เปิดอยู่':'ไม่พบแคมเปญที่มีข้อมูลในช่วงนี้'));return true;}
    listing={rows,page:0,day:d,onlyOn:!!sku,candidates:rows.filter(x=>x.keywordOnly).length,label:p?.name||scope||'ทุกบัญชี',bad,truncated:!sku&&v.spentRows.length>v.campaigns.filter(x=>x.spend>0).length,until:now()+life};
-   await pageCampaigns();return true;
+   await pageCampaigns();if(!liveTest)logger('TELEGRAM_CAMPAIGNS REPORT_RESULT_SENT');return true;
  }
  const run=async function run(m) {
    if(!isOwner(m,owner)||!Number.isInteger(m.date)||Math.abs(now()/1000-m.date)>240) return false;
@@ -390,7 +396,7 @@ function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log
          savePin({...record,pinned:true,version});
          logger('TELEGRAM_CAMPAIGNS GUIDE_PINNED');
        };
-       runner=createCommands({graph,owner,ids,send,hub,pinGuide});
+       runner=createCommands({graph,owner,ids,send,hub,pinGuide,logger});
        if(hub)hub.authorize(owner,send,()=>!stop&&Boolean(runner)&&hash(tgConfig().token+'|'+String(tgConfig().chat||''))===f);
        note('READY @'+String(bot.username||'').replace(/[^a-zA-Z0-9_]/g,'')+' (pause/resume with confirmation; numbered campaign report)');
        // One-time, owner-requested read-only production check. No admin commands or ad writes.
@@ -422,7 +428,9 @@ function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log
        saveOffset(u.update_id+1); // Never replay a potentially committed pause.
        if(hash(tgConfig().token+'|'+String(tgConfig().chat||''))!==fingerprint)break;
        const m=u.message;
-       if(m?.date*1000>=startedAt-1000)await runner(m);
+       // Fresh read-only campaign requests can survive a brief deployment; never replay state-changing commands.
+       const survive=typeof m?.text==='string'&&/^\/campaigns(?:@[A-Za-z0-9_]+)?(?:[ \t]+[^\r\n]*)?$/i.test(m.text.trim());
+       if(m?.date*1000>=startedAt-1000||survive)await runner(m);
      }
    }catch(e){if(e.code===409){note('OTHER_POLLER_DETECTED');delay=120000;runner=null;}else{note('TEMPORARY_API_OR_STORAGE_ERROR');delay=20000;}}
    finally{if(!stop)setTimeout(loop,delay).unref();}
