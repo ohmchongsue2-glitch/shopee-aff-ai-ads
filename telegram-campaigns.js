@@ -13,8 +13,39 @@ const isOwner=(message,owner)=>/^[1-9]\d{3,19}$/.test(owner)&&message?.chat?.typ
   !message.forward_origin&&!message.sender_chat&&!message.via_bot;
 const help=['คำสั่งแอด Meta (เฉพาะแชตส่วนตัว)', '/ads all today  ดูค่าแอดและ CPM', '/ads BU1-4 yesterday  ดูเมื่อวาน',
   '/calc ยอดขาย ออเดอร์ ต้นทุนรวม ค่าแอด  คำนวณกำไรหลัง VAT ขาย 7% และค่าส่ง ฿18/ออเดอร์',
-  '/cpm all 200  ดูรายชื่อ CPM เกินเกณฑ์เพื่อเลือกพัก', '/pause BU1-4 เลขแคมเปญ  เตรียมพักตัวเดียว',
+  'พิมพ์ได้เลย: ค่าแอดวันนี้ · เช็กค่าแอด BU1-4 เมื่อวาน · ค่าแอดนก · ROAS แยกสินค้า',
+ '/cpm all 200  ดูรายชื่อ CPM เกินเกณฑ์เพื่อเลือกพัก', '/pause BU1-4 เลขแคมเปญ  เตรียมพักตัวเดียว',
   '/confirm รหัส  ยืนยันรายการพัก (ใช้ได้ครั้งเดียวใน 5 นาที)'].join('\n');
+
+// Plain Thai requests are read-only aliases, never another path to write commands.
+function readOnlyAlias(input, ms) {
+ const raw=input.normalize('NFKC').trim();
+ if(!raw||raw.length>220||raw.startsWith('/')||/[\r\n]/.test(raw))return null;
+ let q=raw.toLowerCase().replace(/[?？]+$/,'').trim()
+  .replace(/^(?:ช่วย|ขอ)\s*/,'')
+  .replace(/^(?:ดู|เช[็้]?ค|เช็ก|สรุป|รายงาน)\s*/,'')
+  .replace(/\s*(?:(?:ให้หน่อย|หน่อย|เท่าไหร่|เท่าไร|กี่บาท|ดิ|สิ|ครับ|ค่ะ|คับ)\s*)+$/,'').trim();
+ const metric=/^(ค่า\s*แอด|ค่า\s*โฆษณา|roas|ยอด\s*แอด)(?=$|[\sก-๙])/.exec(q);
+ if(!metric)return null;
+ q=q.slice(metric[0].length).trim();
+ const accountRE=/(^|\s)(bu\s*1\s*-\s*[457]|all|ทุกบัญชี)(?=$|\s|วันนี้|เมื่อวาน|ย้อนหลัง)/g;
+ const accounts=[...q.matchAll(accountRE)].map(m=>m[2].replace(/\s/g,'').toUpperCase().replace('ทุกบัญชี','ALL'));
+ q=q.replace(accountRE,' ').trim();
+ const periods=q.match(/วันนี้|เมื่อวาน|ย้อนหลัง\s*7\s*วัน/g)||[];
+ q=q.replace(/วันนี้|เมื่อวาน|ย้อนหลัง\s*7\s*วัน/g,' ').trim();
+ if(accounts.length>1||periods.length>1)return null;
+ const when=periods[0]==='เมื่อวาน'?'yesterday':periods[0]?.startsWith('ย้อนหลัง')?'7d':'today';
+ const products={'นก':'bird','โมบายนก':'bird','โมบายรูปนก':'bird','หัวใจ':'heart','โมบายหัวใจ':'heart','แก้ว':'cupglass','ถ้วย':'cup','พัดลม':'fan','วิกผม':'wig','วิก':'wig','โคมไฟ':'lamp','led':'lamp'};
+ const allProducts=/^(?:แยก(?:ตาม)?สินค้า|รายสินค้า|ทุกสินค้า|รวมสินค้า|รวมทุกสินค้า)$/.test(q);
+ const key=Object.hasOwn(products,q)?products[q]:null;
+ const wantsProducts=!!key||allProducts||metric[0]==='roas';
+ if(wantsProducts){
+   if(accounts.length||when==='7d'||(q&&!key&&!allProducts))return null;
+   return { text: ['/roas',key,date(ms,when==='yesterday'?-1:0)].filter(Boolean).join(' '), product:true };
+ }
+ if(q&&q!=='รวม'&&q!=='ทั้งหมด')return null;
+ return {text:'/ads '+(accounts[0]||'all')+' '+when,product:false};
+}
 
 function createCommands({graph, send, owner, ids, hub=null, now=Date.now, code=()=>randomBytes(4).toString('hex')}) {
  ids=Object.freeze(Object.fromEntries(labels.map(a=>[a,ids?.[a]])));
@@ -84,12 +115,13 @@ function createCommands({graph, send, owner, ids, hub=null, now=Date.now, code=(
    if(!isOwner(m,owner)||!Number.isInteger(m.date)||Math.abs(now()/1000-m.date)>240) return false;
    let raw=typeof m.text==='string'?m.text.trim():'';
    const colloquial=/^(?:ปิด|พัก)(?:แอด|แคม(?:เปญ)?)?(?:[ \t]+(BU1-[457]|all))?[ \t]*CPM[ \t]*(?:เกิน|>|มากกว่า)[ \t]*([0-9]+(?:\.[0-9]{1,2})?)(?:[ \t]*บาท)?$/i.exec(raw);
-   const ask=/^(?:สรุป|ดู)ค่าแอด(?:[ \t]*(วันนี้|เมื่อวาน))?(?:[ \t]+(BU1-[457]|all))?$/i.exec(raw);
+   const alias=readOnlyAlias(raw,now());
    if(colloquial)raw='/cpm '+(colloquial[1]||'all')+' '+colloquial[2];
-   else if(ask)raw='/ads '+(ask[2]||'all')+' '+(ask[1]==='เมื่อวาน'?'yesterday':'today');
+   else if(alias)raw=alias.text;
    else if(/^(?:คำนวณ|คำนวน)แอด[ \t]+/.test(raw))raw=raw.replace(/^(?:คำนวณ|คำนวน)แอด[ \t]+/,'/calc ');
    if(raw.length>220) return false;
-   if(hub&&await hub.telegram({m,send,owner}))return true;
+   if(alias?.product&&!hub){await say('ยังไม่พร้อมอ่านค่าแอดรายสินค้า');return true;}
+   if(hub&&await hub.telegram({m:alias?.product?{...m,text:raw}:m,send,owner}))return true;
    const x=/^\/(start|help|ads|calc|cpm|pause|confirm)(?:@[A-Za-z0-9_]+)?(?:\s+(.+))?$/i.exec(raw);
    if(!x)return false;
    const action=x[1].toLowerCase(),args=(x[2]||'').trim().split(/\s+/).filter(Boolean);
