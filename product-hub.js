@@ -184,6 +184,10 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
    // Select one purchase event type; overlapping purchase aliases must not be added together.
    const orderType=[...new Set([metaType,...metaTypes].filter(Boolean))].find(k=>active.length&&active.every(x=>Object.hasOwn(x.actions,k)))??(seenType&&active.some(x=>Object.hasOwn(x.actions,seenType))?seenType:metaTypes.find(k=>active.some(x=>Object.hasOwn(x.actions,k))));
    const metaOrders=observedActions(active,orderType,unavailable);
+   // Compare purchases and conversation starts for the same campaigns only.
+   const comparable=orderType?active.filter(x=>Object.hasOwn(x.actions,conversationType)&&Object.hasOwn(x.actions,orderType)):[];
+   const closeRate={chats:comparable.reduce((n,x)=>n+x.actions[conversationType],0),
+    orders:comparable.reduce((n,x)=>n+x.actions[orderType],0),missing:active.length-comparable.length+unavailable};
    const metaMissing=active.length-known.length+unavailable;
    const metaPartial=known.length?known.reduce((sum,x)=>sum+x.meta[seenType],0):null;
    const metaGross=metaType?metaPartial:null;
@@ -191,7 +195,7 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
    const observedSpend=known.length?known.reduce((sum,x)=>sum+x.spend,0):null;
    const observedRoas=metaGross===null&&metaPartial!==null&&observedSpend>0?metaPartial/observedSpend:null;
    const mapping=createHash('sha256').update([...p.links].sort().join('|')).digest('hex').slice(0,20);
-   return {...p,offerPrice:offerOf(p),offerBE:offerBreakEven(p),productSettings:{shipping:p.shipping,vat:p.vat,adVat:p.adVat},...calc({...p,...input?.settings},input,spend),input,partialSpend,metaGross,metaPartial,metaMissing,metaCount:known.length,metaRoas,observedRoas,observedSpend,metaType,chats,metaOrders,mapping,seen:matches.length,cpm:spend!==null&&imp?Math.round(spend*1000/imp):null};
+   return {...p,offerPrice:offerOf(p),offerBE:offerBreakEven(p),productSettings:{shipping:p.shipping,vat:p.vat,adVat:p.adVat},...calc({...p,...input?.settings},input,spend),input,partialSpend,metaGross,metaPartial,metaMissing,metaCount:known.length,metaRoas,observedRoas,observedSpend,metaType,chats,metaOrders,closeRate,mapping,seen:matches.length,cpm:spend!==null&&imp?Math.round(spend*1000/imp):null};
   });
   return {date:d,at:new Date(a.at).toISOString(),hourly:s.hourly,accounts:a.accounts,rows,
    spentRows:a.rows.filter(x=>x.spend>0).map(x=>({key:x.key,account:x.account})),
@@ -246,9 +250,14 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
    const chats=x.chats, orders=x.metaOrders;
    const coverage=m=>m.count===null?'':m.missing?' (บางแคม · ขาด '+m.missing+' แคม)':'';
    const chatCost=chats.count>0?'฿'+fmt(Math.round(chats.spend/chats.count))+(chats.missing?' (เฉพาะแคมที่มีข้อมูล)':''):'—';
+   const close=x.closeRate;
+   const closeText=close.chats>0&&close.orders<=close.chats?
+    (100*close.orders/close.chats).toFixed(1)+'% ('+close.orders+' ออเดอร์ / '+close.chats+' แชท'+(close.missing?' · เฉพาะแคมที่มีทั้งสองตัวเลข':'')+')':
+    close.chats>0?'— (ยอดซื้อ Meta สูงกว่าจำนวนแชท)':'— (ไม่มีข้อมูลที่เทียบกันได้)';
    const more='\nเริ่มสนทนา '+(chats.count===null?'—':chats.count+' แชท')+coverage(chats)+
     '\nต้นทุนต่อการเริ่มสนทนา '+chatCost+
-    '\nออเดอร์ที่ Meta นับ '+(orders.count===null?'—':orders.count+' ออเดอร์')+coverage(orders);
+    '\nออเดอร์ที่ Meta นับ '+(orders.count===null?'—':orders.count+' ออเดอร์')+coverage(orders)+
+    '\nอัตราปิดการขายโดยประมาณ '+closeText;
    const line=!x.links.length?name+'\nยังไม่ได้จับคู่แคมเปญ':name+
     '\nแอด '+(x.ads===null?'—':'฿'+fmt(x.ads))+' · '+pctLabel(spendPct)+
     '\n'+(x.metaRoas!==null?'ROAS '+x.metaRoas.toFixed(2)+'× · '+pctLabel(roasPct):
