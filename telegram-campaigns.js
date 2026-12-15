@@ -27,7 +27,7 @@ function readOnlyAlias(input, ms) {
   .replace(/\s*(?:(?:ให้หน่อย|หน่อย|เท่าไหร่|เท่าไร|กี่บาท|ดิ|สิ|ครับ|ค่ะ|คับ)\s*)+$/,'').trim();
  const shortcuts={'นก':'bird','โมบายนก':'bird','โมบายรูปนก':'bird','หัวใจ':'heart','โมบายหัวใจ':'heart','แก้ว':'cupglass','ถ้วย':'cup','พัดลม':'fan','วิกผม':'wig','วิก':'wig','โคมไฟ':'lamp','led':'lamp'};
  const short=q.match(/^(.+?)(?:\s*(วันนี้|เมื่อวาน))?$/);
- if(short&&Object.hasOwn(shortcuts,short[1]))return {text:['/roas',shortcuts[short[1]],date(ms,short[2]==='เมื่อวาน'?-1:0)].join(' '),product:true,quick:true,sku:shortcuts[short[1]],day:date(ms,short[2]==='เมื่อวาน'?-1:0)};
+ if(short&&Object.hasOwn(shortcuts,short[1]))return {text:['/roas',shortcuts[short[1]],date(ms,short[2]==='เมื่อวาน'?-1:0)].join(' '),product:true };
  const metric=/^(ค่า\s*แอด|ค่า\s*โฆษณา|roas|ยอด\s*แอด)(?=$|[\sก-๙])/.exec(q);
  if(!metric)return null;
  q=q.slice(metric[0].length).trim();
@@ -43,7 +43,7 @@ function readOnlyAlias(input, ms) {
  const wantsProducts=!!key||allProducts||metric[0]==='roas';
  if(wantsProducts){
    if(accounts.length||when==='7d'||(q&&!key&&!allProducts))return null;
-   return { text: ['/roas',key,date(ms,when==='yesterday'?-1:0)].filter(Boolean).join(' '), product:true,quick:!!key&&metric[0]!=='roas',sku:key,day:date(ms,when==='yesterday'?-1:0) };
+   return { text: ['/roas',key,date(ms,when==='yesterday'?-1:0)].filter(Boolean).join(' '), product:true };
  }
  if(q&&q!=='รวม'&&q!=='ทั้งหมด')return null;
  return {text:'/ads '+(accounts[0]||'all')+' '+when,product:false};
@@ -123,21 +123,6 @@ function createCommands({graph, send, owner, ids, hub=null, now=Date.now, code=(
    else if(/^(?:คำนวณ|คำนวน)แอด[ \t]+/.test(raw))raw=raw.replace(/^(?:คำนวณ|คำนวน)แอด[ \t]+/,'/calc ');
    if(raw.length>220) return false;
    if(alias?.product&&!hub){await say('ยังไม่พร้อมอ่านค่าแอดรายสินค้า');return true;}
-   if(alias?.quick&&typeof hub?.report==='function'){
-     try{
-       const r=await hub.report(alias.day),p=r.rows.find(x=>x.sku===alias.sku);
-       if(!p){await say('ยังไม่พบสินค้านี้ในรายงาน Meta');return true;}
-       const n=v=>typeof v==='number'&&Number.isFinite(v);
-       const amount=v=>'฿'+th(v/100); // Product Hub uses integer satang.
-       const hasSpend=n(p.ads),gross=n(p.metaGross)?p.metaGross:p.metaPartial,complete=n(p.metaGross);
-       const roas=hasSpend&&p.ads>0&&n(gross)?(gross/p.ads).toFixed(2)+'×'+(complete?'':' (ยอดซื้อยังไม่ครบ)'):'—';
-       const at=new Intl.DateTimeFormat('th-TH',{timeZone:'Asia/Bangkok',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(r.at));
-       await say(safeName(p.name)+' · '+alias.day+' · ข้อมูล '+at+' น. (เวลาไทย)\n'+
-         'ค่าแอด '+(hasSpend?amount(p.ads):n(p.partialSpend)?amount(p.partialSpend)+' (ข้อมูลบางแคม)':'— ยังไม่มีข้อมูลยืนยัน')+
-         '\nมูลค่าซื้อ Meta '+(n(gross)?amount(gross)+(complete?'':' (ยังไม่ครบ)'):'—')+'\nROAS '+roas);
-     }catch{await say('ยังดึงค่าแอดสินค้านี้จาก Meta ไม่สำเร็จ ลองใหม่อีกครั้งนะครับ');}
-     return true;
-   }
    if(hub&&await hub.telegram({m:alias?.product?{...m,text:raw}:m,send,owner}))return true;
    const x=/^\/(start|help|ads|calc|cpm|pause|confirm)(?:@[A-Za-z0-9_]+)?(?:\s+(.+))?$/i.exec(raw);
    if(!x)return false;
