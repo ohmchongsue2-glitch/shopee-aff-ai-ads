@@ -19,7 +19,8 @@ const help=['คำสั่งแอด Meta (เฉพาะแชตส่ว
   '/resume BU1-4 เลขแคมเปญ  เตรียมเปิดตัวเดียว',
   '/campaigns [สินค้า/บัญชี] [เมื่อวาน]  ระบุสินค้าเพื่อดูแคมที่เปิด เช่น /campaigns ถ้วยส้ม · พิมพ์ 1 ดูรายละเอียด · ถัดไป ดูหน้าต่อไป',
   'พิมพ์ได้เลย: ปิดแอด BU1-4 เลขแคมเปญ · เปิดแอด BU1-4 เลขแคมเปญ',
-  '/confirm รหัส  ยืนยันการเปิดหรือพัก (ครั้งเดียวใน 5 นาที) · /cancel ยกเลิก',
+  'ปิดแคมที่25 — เตรียมพักแคมลำดับ 25 ในรายการล่าสุด ยังไม่พักจนกว่าจะยืนยัน',
+  'ยืนยัน รหัส หรือ /confirm รหัส — ครั้งเดียวใน 5 นาที · ยกเลิก หรือ /cancel',
   '/pin  ปักหมุดคู่มือในแชตนี้'].join('\n');
 const pinnedGuide=[
  '📌 คู่มือคำสั่งแอด Meta',
@@ -31,11 +32,12 @@ const pinnedGuide=[
  '1 / 2 / 3 — ดูรายละเอียด · ถัดไป / ก่อนหน้า — เปลี่ยนหน้า',
  'เปิดแอด BU1-4 เลขแคมเปญ',
  'ปิดแอด BU1-4 เลขแคมเปญ',
- '/confirm รหัส — ยืนยันใน 5 นาที · /cancel — ยกเลิก',
+ 'ปิดแคมที่25 — ให้บอททวนชื่อแคมลำดับ 25 ก่อนพัก',
+ 'ยืนยัน รหัส — ภายใน 5 นาที · ยกเลิก — ไม่เปลี่ยนแอด',
  'ใช้ BU1-4 / BU1-5 / BU1-7 · พิมพ์เลขอย่างเดียวไม่เปลี่ยนสถานะแอด',
  '/help — ดูทุกคำสั่ง · /pin — ปักหมุดอีกครั้ง'
 ].join('\n');
-const pinRequestedUntil=Date.parse('2026-12-15T04:20:00Z');
+const pinRequestedUntil=Date.parse('2026-12-15T04:35:00Z');
 
 // Plain Thai requests are read-only aliases, never another path to write commands.
 function readOnlyAlias(input, ms) {
@@ -248,7 +250,19 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
    catch {await say('ดึงรายงานแคมเปญจาก Meta ไม่สำเร็จ ลองใหม่อีกครั้ง');return true;}
    const colloquial=/^(?:ปิด|พัก)(?:แอด|แคม(?:เปญ)?)?(?:[ \t]+(BU1-[457]|all))?[ \t]*CPM[ \t]*(?:เกิน|>|มากกว่า)[ \t]*([0-9]+(?:\.[0-9]{1,2})?)(?:[ \t]*บาท)?$/i.exec(raw);
    const alias=readOnlyAlias(raw,now());
-   if(colloquial)raw='/cpm '+(colloquial[1]||'all')+' '+colloquial[2];
+   const selectedPause=/^(?:ปิด|พัก)\s*(?:แคม(?:เป[ญน]|แปน)?|แอด)\s*(?:ที่\s*|เลข\s*|ข้อ\s*)?([1-9]\d{0,3})$/i.exec(raw.normalize('NFKC'));
+   const thaiConfirm=/^ยืนยัน[ \t]+([a-f0-9]{8})$/i.exec(raw);
+   if(selectedPause){
+     pending=null;
+     if(!listing||listing.until<=now()){await say('รายการหมดอายุหรือยังไม่มีรายการ พิมพ์ชื่อสินค้า เช่น แคมนก ก่อน แล้วดูเลขล่าสุด');return true;}
+     const row=listing.rows[Number(selectedPause[1])-1];
+     const id=row?.key?.split(':')[1];
+     if(!row||!ids[row.account]||!idOK(id)){await say('ไม่พบลำดับนี้ในรายการล่าสุด ยังไม่ได้พักแอด');return true;}
+     raw='/pause '+row.account+' '+id;
+   }else if(thaiConfirm)raw='/confirm '+thaiConfirm[1].toLowerCase();
+   else if(raw==='ยืนยัน'){await say('พิมพ์ ยืนยัน ตามด้วยรหัสที่บอทให้ เช่น ยืนยัน abcd1234 ยังไม่ได้เปลี่ยนแอด');return true;}
+   else if(raw==='ยกเลิก')raw='/cancel';
+   else if(colloquial)raw='/cpm '+(colloquial[1]||'all')+' '+colloquial[2];
    else if (/^(?:เปิด|ปิด|พัก)[ \t]*(?:แอด|โฆษณา|แคม(?:เปญ)?)(?:[ \t]|$)/i.test(raw)) {
      const change=/^(เปิด|ปิด|พัก)\s*(?:แอด|โฆษณา|แคม(?:เปญ)?)[ \t]+(BU1-[457])[ \t]+(\d{6,25})$/i.exec(raw);
      if(!change){await say('ระบุบัญชีและเลขแคมเปญ เช่น เปิดแอด BU1-4 เลขแคมเปญ หรือ ปิดแอด BU1-4 เลขแคมเปญ');return true;}
