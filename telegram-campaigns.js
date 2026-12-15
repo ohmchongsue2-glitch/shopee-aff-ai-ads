@@ -23,25 +23,19 @@ const help=['คำสั่งแอด Meta (เฉพาะแชตส่ว
   '/pin  ปักหมุดคู่มือในแชตนี้'].join('\n');
 const pinnedGuide=[
  '📌 คู่มือคำสั่งแอด Meta',
- '',
- '📊 ดูรายงาน',
- 'ค่าแอดนก · ค่าแอดหัวใจ · ROAS แยกสินค้า',
+ 'ค่าแอดถ้วยส้ม / ค่าแอดนก / ค่าแอดหัวใจ — สรุปสินค้า',
+ '/roas cup — ROAS ถ้วยส้ม',
  '/ads all today — ค่าแอดและ CPM ทั้ง 3 บัญชี',
- 'ค่าแอดถ้วยส้ม หรือ /roas cup — สรุปถ้วยส้ม',
- '/campaigns ถ้วยส้ม (หรือ ดูทุกแคมของถ้วยส้ม) — เฉพาะแคมที่เปิด รวมตัวที่ยังไม่ใช้เงิน',
- '/campaigns นก — แคมที่เปิดของนก: ค่าแอด มูลค่าซื้อ เริ่มแชท ROAS',
- '/campaigns all — ทุกแคมในรายงาน · พิมพ์ 1, 2, 3 เพื่อดูรายละเอียด หรือ ถัดไป',
- '',
- '⏯️ เปิดหรือพักทีละแคมเปญ',
+ '/campaigns ถ้วยส้ม — แคมถ้วยส้มที่เปิดอยู่ (ใช้ชื่อสินค้าอื่นแทนได้)',
+ '/campaigns all — ทุกแคมในรายงาน',
+ '1 / 2 / 3 — ดูรายละเอียด · ถัดไป / ก่อนหน้า — เปลี่ยนหน้า',
  'เปิดแอด BU1-4 เลขแคมเปญ',
  'ปิดแอด BU1-4 เลขแคมเปญ',
- 'ใช้บัญชี BU1-4 / BU1-5 / BU1-7 และ Campaign ID ที่แสดงในรายละเอียด',
- 'ตรวจชื่อแคม แล้วพิมพ์ /confirm รหัส ใน 5 นาที หรือ /cancel เพื่อยกเลิก',
- '',
- '/help — คำสั่งทั้งหมด · /pin — ปักหมุดคู่มือนี้อีกครั้ง',
- 'ตัวเลข 1, 2, 3 ใช้ดูเท่านั้น ไม่เปลี่ยนสถานะแอด'
+ '/confirm รหัส — ยืนยันใน 5 นาที · /cancel — ยกเลิก',
+ 'ใช้ BU1-4 / BU1-5 / BU1-7 · พิมพ์เลขอย่างเดียวไม่เปลี่ยนสถานะแอด',
+ '/help — ดูทุกคำสั่ง · /pin — ปักหมุดอีกครั้ง'
 ].join('\n');
-const pinRequestedUntil=Date.parse('2026-12-15T04:00:00Z');
+const pinRequestedUntil=Date.parse('2026-12-15T04:20:00Z');
 
 // Plain Thai requests are read-only aliases, never another path to write commands.
 function readOnlyAlias(input, ms) {
@@ -346,7 +340,7 @@ function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log
    const r=await fetcher('https://api.telegram.org/bot'+token+'/'+method,{method:'POST',headers:{'Content-Type':'application/json'},
      body:JSON.stringify(data),signal:AbortSignal.timeout(method==='getUpdates'?22000:14000)});
    const j=await r.json();
-   if(!r.ok||!j.ok)throw Object.assign(Error('Telegram API failed'),{code:j.error_code||r.status});
+   if(!r.ok||!j.ok)throw Object.assign(Error('Telegram API failed'),{code:j.error_code||r.status,notModified:j.error_code===400&&/message is not modified/i.test(String(j.description||''))});
    return j.result;
  }
  function readOffset(){
@@ -385,12 +379,12 @@ function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log
            savePin(record);
          }
          const version=hash(pinnedGuide);
-         if(record.pinned&&!record.version){
-           await api(c.token,'editMessageText',{chat_id:owner,message_id:record.id,text:pinnedGuide,link_preview_options:{is_disabled:true}});
-           record={...record,version};savePin(record);
-         } else if(record.pinned&&record.version!==version){
-           await api(c.token,'editMessageText',{chat_id:owner,message_id:record.id,text:pinnedGuide,link_preview_options:{is_disabled:true}});
-           record={...record,version};savePin(record);
+         if(record.pinned&&record.version!==version){
+           try{await api(c.token,'editMessageText',{chat_id:owner,message_id:record.id,text:pinnedGuide,link_preview_options:{is_disabled:true}});}
+           catch(e){if(!e.notModified)throw e;}
+           savePin({...record,version});
+           logger('TELEGRAM_CAMPAIGNS COMPACT_GUIDE_EDITED');
+           // The edited message is already pinned. Explicit /pin must still ensure it is pinned.
          }
          if(await api(c.token,'pinChatMessage',{chat_id:owner,message_id:record.id,disable_notification:true})!==true)throw Error('Telegram did not confirm pin');
          savePin({...record,pinned:true,version});
@@ -418,7 +412,7 @@ function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log
        }
        if(!pinInitAttempted&&bot.username==='Xhud_bot'&&Date.now()<pinRequestedUntil){
          pinInitAttempted=true;
-         try{if(!readPin(f)?.pinned)await pinGuide();}
+         try{const p=readPin(f);if(!p?.pinned||p.version!==hash(pinnedGuide))await pinGuide();}
          catch{logger('TELEGRAM_CAMPAIGNS GUIDE_PIN_NOT_CONFIRMED');}
        }
      }
