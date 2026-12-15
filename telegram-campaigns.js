@@ -15,7 +15,9 @@ const help=['คำสั่งแอด Meta (เฉพาะแชตส่ว
   '/calc ยอดขาย ออเดอร์ ต้นทุนรวม ค่าแอด  คำนวณกำไรหลัง VAT ขาย 7% และค่าส่ง ฿18/ออเดอร์',
   'พิมพ์ได้เลย: ค่าแอดวันนี้ · เช็กค่าแอด BU1-4 เมื่อวาน · ค่าแอดนก · ROAS แยกสินค้า',
  '/cpm all 200  ดูรายชื่อ CPM เกินเกณฑ์เพื่อเลือกพัก', '/pause BU1-4 เลขแคมเปญ  เตรียมพักตัวเดียว',
-  '/confirm รหัส  ยืนยันรายการพัก (ใช้ได้ครั้งเดียวใน 5 นาที)'].join('\n');
+  '/resume BU1-4 เลขแคมเปญ  เตรียมเปิดตัวเดียว',
+  'พิมพ์ได้เลย: ปิดแอด BU1-4 เลขแคมเปญ · เปิดแอด BU1-4 เลขแคมเปญ',
+  '/confirm รหัส  ยืนยันการเปิดหรือพัก (ครั้งเดียวใน 5 นาที) · /cancel ยกเลิก'].join('\n');
 
 // Plain Thai requests are read-only aliases, never another path to write commands.
 function readOnlyAlias(input, ms) {
@@ -104,27 +106,33 @@ function createCommands({graph, send, owner, ids, hub=null, now=Date.now, code=(
    return above.filter(x=>active.has(x.id));
  }
  const say=(s)=>send(owner,s);
- function preview(rows, mode) {
+ function preview(rows, mode, target='PAUSED') {
    if(!rows.length){pending=null;return say('ไม่พบแคมเปญที่ยังเปิดและเกินเกณฑ์ในรายงานนี้');}
    if(rows.length>25){pending=null;return say('พบเกิน 25 รายการ ให้เลือกเช็กทีละบัญชีก่อนพัก');}
    const ref=code();
-   pending={ref,rows,mode,until:now()+300000};
-   return say('ยังไม่ได้พักแอด ต้องยืนยัน '+rows.length+' แคมเปญ\n'+
+   const verb=target==='ACTIVE'?'เปิด':'พัก';
+   pending={ref,rows,mode,target,until:now()+300000};
+   return say('ยังไม่ได้'+verb+'แอด ต้องยืนยัน '+rows.length+' แคมเปญ\n'+
     rows.map(x=>x.account+' · '+x.name+' · '+x.id+(x.cpm===null?'':' · CPM ฿'+th(x.cpm))).join('\n')+
     '\n\nยืนยันด้วย /confirm '+ref+' ภายใน 5 นาที');
  }
  return async function run(m) {
    if(!isOwner(m,owner)||!Number.isInteger(m.date)||Math.abs(now()/1000-m.date)>240) return false;
    let raw=typeof m.text==='string'?m.text.trim():'';
+   if(raw.length>220||/[\r\n]/.test(raw))return false;
    const colloquial=/^(?:ปิด|พัก)(?:แอด|แคม(?:เปญ)?)?(?:[ \t]+(BU1-[457]|all))?[ \t]*CPM[ \t]*(?:เกิน|>|มากกว่า)[ \t]*([0-9]+(?:\.[0-9]{1,2})?)(?:[ \t]*บาท)?$/i.exec(raw);
    const alias=readOnlyAlias(raw,now());
    if(colloquial)raw='/cpm '+(colloquial[1]||'all')+' '+colloquial[2];
-   else if(alias)raw=alias.text;
+   else if (/^(?:เปิด|ปิด|พัก)[ \t]*(?:แอด|โฆษณา|แคม(?:เปญ)?)(?:[ \t]|$)/i.test(raw)) {
+     const change=/^(เปิด|ปิด|พัก)\s*(?:แอด|โฆษณา|แคม(?:เปญ)?)[ \t]+(BU1-[457])[ \t]+(\d{6,25})$/i.exec(raw);
+     if(!change){await say('ระบุบัญชีและเลขแคมเปญ เช่น เปิดแอด BU1-4 เลขแคมเปญ หรือ ปิดแอด BU1-4 เลขแคมเปญ');return true;}
+     raw=(change[1]==='เปิด'?'/resume ':'/pause ')+change[2]+' '+change[3];
+   } else if(alias)raw=alias.text;
    else if(/^(?:คำนวณ|คำนวน)แอด[ \t]+/.test(raw))raw=raw.replace(/^(?:คำนวณ|คำนวน)แอด[ \t]+/,'/calc ');
-   if(raw.length>220) return false;
+   
    if(alias?.product&&!hub){await say('ยังไม่พร้อมอ่านค่าแอดรายสินค้า');return true;}
    if(hub&&await hub.telegram({m:alias?.product?{...m,text:raw}:m,send,owner}))return true;
-   const x=/^\/(start|help|ads|calc|cpm|pause|confirm)(?:@[A-Za-z0-9_]+)?(?:\s+(.+))?$/i.exec(raw);
+   const x=/^\/(start|help|ads|calc|cpm|pause|resume|confirm|cancel)(?:@[A-Za-z0-9_]+)?(?:\s+(.+))?$/i.exec(raw);
    if(!x)return false;
    const action=x[1].toLowerCase(),args=(x[2]||'').trim().split(/\s+/).filter(Boolean);
    try{
@@ -155,16 +163,22 @@ function createCommands({graph, send, owner, ids, hub=null, now=Date.now, code=(
        if((a!=='ALL'&&!ids[a])||limit===null||limit<1||limit>10000||args.length>2){await say('ใช้ /cpm all 200 หรือ /cpm BU1-4 200');return true;}
        const rows=(await Promise.all((a==='ALL'?Object.keys(ids):[a]).map(q=>caps(q,limit,today)))).flat();
        await preview(rows,{limit,today});
-     }else if(action==='pause'){
+     }else if(action==='pause'||action==='resume'){
        pending=null;
        const a=(args[0]||'').toUpperCase(),id=args[1];
-       if(args.length!==2||!ids[a]||!idOK(id)){await say('ใช้ /pause BU1-4 เลขแคมเปญ');return true;}
+       if(args.length!==2||!ids[a]||!idOK(id)){await say('ใช้ /'+action+' BU1-4 เลขแคมเปญ');return true;}
        const v=await lookup(a,id);
-       if(v.status!=='ACTIVE'){await say('แคมเปญนี้ไม่ได้เปิดอยู่ จึงไม่ต้องเปลี่ยน');return true;}
-       await preview([{account:a,id,name:safeName(v.name),cpm:null}],null);
+       const target=action==='resume'?'ACTIVE':'PAUSED', expected=target==='ACTIVE'?'PAUSED':'ACTIVE';
+       if(v.status!==expected){await say(v.status===target?'แคมเปญอยู่ในสถานะที่ต้องการแล้ว':'สถานะปัจจุบันไม่อนุญาตให้เปลี่ยนผ่านบอท');return true;}
+       await preview([{account:a,id,name:safeName(v.name),cpm:null}],null,target);
+     }else if(action==='cancel'){
+       if(args.length){await say('ใช้ /cancel โดยไม่ต้องใส่รหัส');return true;}
+       const had=!!pending;pending=null;
+       await say(had?'ยกเลิกรายการรอยืนยันแล้ว ไม่ได้เปลี่ยนแอด':'ไม่มีรายการรอยืนยัน');
      }else if(action==='confirm'){
-       if(args.length!==1||!pending||pending.until<now()||args[0]!==pending.ref){await say('รหัสหมดอายุหรือไม่ตรง ให้สั่ง /pause หรือ /cpm ใหม่');return true;}
+       if(args.length!==1||!pending||pending.until<=now()||args[0]!==pending.ref){await say('รหัสหมดอายุหรือไม่ตรง ให้สั่งเปิดหรือพักแคมเปญใหม่');return true;}
        const job=pending;pending=null;
+       const opening=job.target==='ACTIVE',expected=opening?'PAUSED':'ACTIVE';
        let allowed=new Set(job.rows.map(v=>v.id));
        if(job.mode){
          if(job.mode.today!==date(now())){await say('เปลี่ยนวันแล้ว ให้ดึง CPM ใหม่');return true;}
@@ -178,16 +192,17 @@ function createCommands({graph, send, owner, ids, hub=null, now=Date.now, code=(
          try{
            if(!allowed.has(row.id)){audit.push(row.id+' · ไม่เข้าเกณฑ์ล่าสุด');continue;}
            const cur=await lookup(row.account,row.id);
-           if(cur.status!=='ACTIVE'){audit.push(row.id+' · ไม่ได้เปิดอยู่');continue;}
+           if(cur.status!==expected){audit.push(row.id+' · สถานะเปลี่ยนไปแล้ว ไม่ได้ส่งคำสั่ง');continue;}
            sent=true;
-           await graph('/'+row.id,{method:'POST',body:JSON.stringify({status:'PAUSED'})},true);
+           await graph('/'+row.id,{method:'POST',body:JSON.stringify({status:job.target})},true);
            const after=await lookup(row.account,row.id,true);
-           audit.push(row.id+(after.status==='PAUSED'?' · พักแล้ว ✅':' · ยังยืนยันสถานะไม่ได้'));
+           audit.push(row.id+(after.status!==job.target?' · ยังยืนยันสถานะไม่ได้':
+             opening?' · เปิดแคมเปญแล้ว ✅'+(after.effective_status==='ACTIVE'?'':' (ยังไม่ยืนยันการนำส่ง)'):' · พักแล้ว ✅'));
          }catch(e){const denied=[10,200].includes(Number(e?.meta?.code));audit.push(row.id+(denied?' · Meta ปฏิเสธสิทธิ์จัดการแอด':sent?' · Meta ไม่ยืนยัน (ตรวจสถานะก่อนลองซ้ำ)':' · อ่านสิทธิ์หรือสถานะไม่ได้ ไม่ได้ส่งคำสั่ง'));if(e?.metaRate)break;}
        }
-       await say('ผลพักแคมเปญ · '+audit.length+'/'+job.rows.length+' รายการ\n'+audit.join('\n'));
+       await say((opening?'ผลเปิดแคมเปญ · ':'ผลพักแคมเปญ · ')+audit.length+'/'+job.rows.length+' รายการ\n'+audit.join('\n'));
      }
-   }catch(e){await say(e?.metaRate?'Meta จำกัดคำขอชั่วคราว จึงหยุดทำรายการต่อ':'ยังอ่านหรือยืนยันข้อมูล Meta ไม่สำเร็จ ไม่มีการพักจากข้อมูลที่อ่านไม่ได้');}
+   }catch(e){await say(e?.metaRate?'Meta จำกัดคำขอชั่วคราว จึงหยุดทำรายการต่อ':'ยังอ่านหรือยืนยันข้อมูล Meta ไม่สำเร็จ ไม่ได้เปลี่ยนสถานะจากข้อมูลที่อ่านไม่ได้');}
    return true;
  }
 }
@@ -233,7 +248,7 @@ function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log
        const send=(chat_id,text)=>api(c.token,'sendMessage',{chat_id,text:String(text).slice(0,3900),link_preview_options:{is_disabled:true}});
        runner=createCommands({graph,owner,ids,send,hub});
        if(hub)hub.authorize(owner,send,()=>!stop&&Boolean(runner)&&hash(tgConfig().token+'|'+String(tgConfig().chat||''))===f);
-       note('READY @'+String(bot.username||'').replace(/[^a-zA-Z0-9_]/g,''));
+       note('READY @'+String(bot.username||'').replace(/[^a-zA-Z0-9_]/g,'')+' (pause/resume with confirmation)');
      }
      const updates=await api(c.token,'getUpdates',{allowed_updates:['message'],offset,timeout:15,limit:20});
      for(const u of updates){
