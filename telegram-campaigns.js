@@ -11,12 +11,13 @@ const safeName=(x)=>String(x??'').replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,
 const isOwner=(message,owner)=>/^[1-9]\d{3,19}$/.test(owner)&&message?.chat?.type==='private'&&
   String(message.chat.id)===owner&&String(message.from?.id)===owner&&message.from.is_bot!==true&&
   !message.forward_origin&&!message.sender_chat&&!message.via_bot;
+const productKeys=Object.assign(Object.create(null),{นก:'bird',โมบายนก:'bird',โมบายรูปนก:'bird',หัวใจ:'heart',โมบายหัวใจ:'heart',แก้ว:'cupglass',ถ้วย:'cup',ถ้วยส้ม:'cup',ถ้วยส้มมงคล:'cup',ถ้วยเซรามิก:'cup',ชุดถ้วยเซรามิก:'cup',พัดลม:'fan',วิก:'wig',วิกผม:'wig',โคมไฟ:'lamp',led:'lamp'});
 const help=['คำสั่งแอด Meta (เฉพาะแชตส่วนตัว)', '/ads all today  ดูค่าแอดและ CPM', '/ads BU1-4 yesterday  ดูเมื่อวาน',
   '/calc ยอดขาย ออเดอร์ ต้นทุนรวม ค่าแอด  คำนวณกำไรหลัง VAT ขาย 7% และค่าส่ง ฿18/ออเดอร์',
   'พิมพ์ได้เลย: ค่าแอดวันนี้ · เช็กค่าแอด BU1-4 เมื่อวาน · ค่าแอดนก · ROAS แยกสินค้า',
  '/cpm all 200  ดูรายชื่อ CPM เกินเกณฑ์เพื่อเลือกพัก', '/pause BU1-4 เลขแคมเปญ  เตรียมพักตัวเดียว',
   '/resume BU1-4 เลขแคมเปญ  เตรียมเปิดตัวเดียว',
-  '/campaigns [สินค้า/บัญชี] [เมื่อวาน]  ดูแคมตามลำดับ เช่น /campaigns นก · พิมพ์ 1 ดูรายละเอียด · พิมพ์ ถัดไป ดูหน้าต่อไป',
+  '/campaigns [สินค้า/บัญชี] [เมื่อวาน]  ระบุสินค้าเพื่อดูแคมที่เปิด เช่น /campaigns ถ้วยส้ม · พิมพ์ 1 ดูรายละเอียด · ถัดไป ดูหน้าต่อไป',
   'พิมพ์ได้เลย: ปิดแอด BU1-4 เลขแคมเปญ · เปิดแอด BU1-4 เลขแคมเปญ',
   '/confirm รหัส  ยืนยันการเปิดหรือพัก (ครั้งเดียวใน 5 นาที) · /cancel ยกเลิก',
   '/pin  ปักหมุดคู่มือในแชตนี้'].join('\n');
@@ -26,7 +27,9 @@ const pinnedGuide=[
  '📊 ดูรายงาน',
  'ค่าแอดนก · ค่าแอดหัวใจ · ROAS แยกสินค้า',
  '/ads all today — ค่าแอดและ CPM ทั้ง 3 บัญชี',
- '/campaigns นก — รายแคม: ค่าแอด มูลค่าซื้อ เริ่มแชท ROAS',
+ 'ค่าแอดถ้วยส้ม หรือ /roas cup — สรุปถ้วยส้ม',
+ '/campaigns ถ้วยส้ม (หรือ ดูทุกแคมของถ้วยส้ม) — เฉพาะแคมที่เปิด รวมตัวที่ยังไม่ใช้เงิน',
+ '/campaigns นก — แคมที่เปิดของนก: ค่าแอด มูลค่าซื้อ เริ่มแชท ROAS',
  '/campaigns all — ทุกแคมในรายงาน · พิมพ์ 1, 2, 3 เพื่อดูรายละเอียด หรือ ถัดไป',
  '',
  '⏯️ เปิดหรือพักทีละแคมเปญ',
@@ -48,7 +51,7 @@ function readOnlyAlias(input, ms) {
   .replace(/^(?:ช่วย|ขอ)\s*/,'')
   .replace(/^(?:ดู|เช[็้]?ค|เช็ก|สรุป|รายงาน)\s*/,'')
   .replace(/\s*(?:(?:ให้หน่อย|หน่อย|เท่าไหร่|เท่าไร|กี่บาท|ดิ|สิ|ครับ|ค่ะ|คับ)\s*)+$/,'').trim();
- const shortcuts={'นก':'bird','โมบายนก':'bird','โมบายรูปนก':'bird','หัวใจ':'heart','โมบายหัวใจ':'heart','แก้ว':'cupglass','ถ้วย':'cup','พัดลม':'fan','วิกผม':'wig','วิก':'wig','โคมไฟ':'lamp','led':'lamp'};
+ const shortcuts=productKeys;
  const short=q.match(/^(.+?)(?:\s*(วันนี้|เมื่อวาน))?$/);
  if(short&&Object.hasOwn(shortcuts,short[1]))return {text:['/roas',shortcuts[short[1]],date(ms,short[2]==='เมื่อวาน'?-1:0)].join(' '),product:true };
  const metric=/^(ค่า\s*แอด|ค่า\s*โฆษณา|roas|ยอด\s*แอด)(?=$|[\sก-๙])/.exec(q);
@@ -78,9 +81,9 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
  let pending=null,listing=null;
  const get=(p)=>graph(p,{},true);
  const params=(p,v)=>p+'?'+new URLSearchParams(v).toString();
- async function paged(p,q){
+ async function paged(p,q,maxPages=8){
    let cursor='', limit=0;const seen=new Set(),all=[];
-   while(++limit<=8){
+   while(++limit<=maxPages){
      let result=await get(params(p,{...q,...(cursor?{after:cursor}:{})}));
      if(!Array.isArray(result?.data))throw Error('reports');
      all.push(...result.data);
@@ -138,7 +141,6 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
     '\n\nยืนยันด้วย /confirm '+ref+' ภายใน 5 นาที');
  }
 
- const productKeys={นก:'bird',โมบายนก:'bird',โมบายรูปนก:'bird',หัวใจ:'heart',โมบายหัวใจ:'heart',แก้ว:'cupglass',ถ้วย:'cup',พัดลม:'fan',วิก:'wig',วิกผม:'wig',โคมไฟ:'lamp',led:'lamp'};
  const keywords={bird:'นำเข้า',heart:'หัวใจ',cupglass:'แก้ว',cup:'ถ้วย',lamp:'led',fan:'พัดลม',wig:'วิก'};
  const unit=n=>n==null?'—':'฿'+th(n/100);
  const count=n=>n==null?'—':n.toLocaleString('th-TH');
@@ -149,7 +151,7 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
  function pageCampaigns(){
    const s=listing,start=s.page*nPage,end=Math.min(start+nPage,s.rows.length);
    const hint=s.bad.length?'\nอ่านไม่สำเร็จ: '+s.bad.join(', '):'';
-   return say('📊 แคมเปญ '+s.label+' · '+s.day+' (เวลาไทย)\nเรียงตามค่าแอด · '+(start+1)+'–'+end+' จาก '+s.rows.length+
+   return say('📊 แคมเปญ '+s.label+' · '+s.day+' (เวลาไทย)'+(s.onlyOn?'\nเฉพาะแคมที่เปิดอยู่ตอนนี้ · รวมตัวที่ยังไม่มีข้อมูลการใช้เงิน':'')+'\nเรียงตามค่าแอด · '+(start+1)+'–'+end+' จาก '+s.rows.length+
      (s.truncated?' (แสดงจากรายงานสูงสุด 500 แคม)':'')+hint+
      (s.candidates?'\n'+candidateLabel+': '+s.candidates+' แคม':'')+'\n\n'+
      s.rows.slice(start,end).map((x,i)=>(start+i+1)+'. '+safeName(x.name)+' ['+x.account+']'+(x.keywordOnly?' · ยังไม่จับคู่':'')+'\nแอด '+unit(x.spend)+' · ซื้อ Meta '+unit(x.metaGross)+' · เริ่มแชท '+count(chatCount(x))+' · ROAS '+ratio(x.metaRoas)).join('\n\n')+
@@ -167,7 +169,7 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
      }
      const n=Number(nav[1]),x=listing.rows[n-1];
      if(!x){await say('เลือกเลข 1–'+listing.rows.length+' จากรายการล่าสุด');return true;}
-     const chats=chatCount(x),cp=chats>0?x.spend/chats:null;
+     const chats=chatCount(x),cp=chats>0&&x.spend!==null?x.spend/chats:null;
      await say(n+'. '+safeName(x.name)+'\n'+x.account+' · แคมเปญ ID '+x.key.split(':')[1]+' · '+listing.day+(x.keywordOnly?'\n'+candidateLabel:'')+
        '\nค่าแอด '+unit(x.spend)+'\nมูลค่าซื้อที่ Meta นับ '+unit(x.metaGross)+'\nเริ่มสนทนา '+count(chats)+' แชท · '+unit(cp)+'/แชท\nROAS '+ratio(x.metaRoas)+
        '\n\n— = ไม่มีข้อมูล ไม่ใช่ 0 · ไม่ใช่ยอดรับเงินจริง');
@@ -175,10 +177,11 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
    }
    const cmd=/^\/campaigns(?:@[A-Za-z0-9_]+)?(?:\s+(.+))?$/i.exec(raw);
    const thai=/^(?:ขอ|ดู|เช็ก|เช็ค|สรุป)?\s*(?:(?:ลาย|ราย)?ละเอียด|รายงาน|รายการ|รายชื่อ|ลิสต์)\s*(?:แต่ละ\s*|ราย\s*|ทุก\s*)?แคม(?:เป[ญน]|แปน)?\s*(.*)$/i.exec(raw);
-   if(!cmd&&!thai)return false;
+   const openThai=/^(?:ขอ|ดู|เช็ก|เช็ค|สรุป)?\s*(?:ทุก\s*)?แคม(?:เป[ญน]|แปน)?\s*(?:ที่\s*เปิด(?:อยู่)?\s*)?(?:ของ\s*)?(.+)$/i.exec(raw);
+   if(!cmd&&!thai&&(!openThai||!Object.hasOwn(productKeys,openThai[1].trim().replace(/\s*(?:วันนี้|เมื่อวาน)$/,''))))return false;
    listing=null;
    if(!hub?.report){await say('ยังไม่พร้อมอ่านรายงานแคมเปญ');return true;}
-   let scope=(cmd?.[1]??thai?.[1]??'').trim().toLowerCase();
+   let scope=(cmd?.[1]??thai?.[1]??openThai?.[1]??'').trim().toLowerCase().replace(/^(?:ที่\s*)?เปิด(?:อยู่)?\s*(?:ของ\s*)?/,'').replace(/^ของ\s*/,'');
    const past=/\s*เมื่อวาน$/.test(scope);
    scope=scope.replace(/\s*(?:วันนี้|เมื่อวาน)$/,'').trim();
    if(thai)scope=scope.replace(/(?:\s+|^)(?:โดย\s*)?(?:ใช้|เรียงตาม)?\s*ลำดับ[ \t]*\d+(?:[ \t,]+\d+)*\s*$/i,'').trim()
@@ -186,16 +189,36 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
    const acct=labels.includes(scope.toUpperCase())?scope.toUpperCase():null;
    const sku=Object.hasOwn(productKeys,scope)?productKeys[scope]:Object.values(productKeys).includes(scope)?scope:null;
    if(!acct&&!sku&&!['','all','ทั้งหมด','ทุกบัญชี'].includes(scope)){await say('ใช้ /campaigns นก หรือ /campaigns BU1-4 หรือ /campaigns all');return true;}
-   const d=date(now(),past?-1:0),v=await hub.report(d);
+   const d=date(now(),past?-1:0);
+   const activeFor=async account=>{
+     try{
+       const a=ids[account];
+       const data=await paged('/act_'+a+'/campaigns',{fields:'id,name,status,effective_status',limit:'250'},30);
+       const seen=new Set();
+       for(const c of data){
+         if(!idOK(c.id)||typeof c.name!=='string'||!['ACTIVE','PAUSED','ARCHIVED','DELETED'].includes(c.status)||seen.has(c.id))throw Error('bad status');
+         seen.add(c.id);
+       }
+       return {account,ok:true,rows:data.filter(c=>c.status==='ACTIVE')};
+     }catch{return {account,ok:false,rows:[]};}
+   };
+   const [v,live]=await Promise.all([hub.report(d),sku?Promise.all(labels.map(activeFor)):[]]);
    const p=sku?v.rows.find(x=>x.sku===sku):null,links=new Set(p?.links??[]);
-   const kw=sku?keywords[sku]:null;
-   const candidates=v.campaigns.filter(x=>x.spend>0||x.metaGross!==null||chatCount(x)!==null);
-   const rows=candidates.filter(x=>(!acct||x.account===acct)&&(!sku||links.has(x.key)||(!x.mapped&&kw&&x.name.toLowerCase().includes(kw))))
-     .map(x=>({...x,keywordOnly:!!sku&&!links.has(x.key)}))
-     .sort((a,b)=>b.spend-a.spend||a.key.localeCompare(b.key));
-   const bad=v.accounts.filter(x=>!x.ok&&(!acct||x.label===acct)).map(x=>x.label);
-   if(!rows.length){await say((bad.length?'ยังตรวจได้ไม่ครบ ('+bad.join(', ')+') · ':'')+'ไม่พบแคมเปญที่มีข้อมูลในช่วงนี้');return true;}
-   listing={rows,page:0,day:d,candidates:rows.filter(x=>x.keywordOnly).length,label:p?.name||scope||'ทุกบัญชี',bad,truncated:v.spentRows.length>v.campaigns.filter(x=>x.spend>0).length,until:now()+life};
+   const claimed=new Set(v.rows.flatMap(x=>x.links??[])),kw=sku?keywords[sku]:null;
+   const reports=new Map(v.campaigns.map(x=>[x.key,x]));
+   const namedMatch=(name,account)=>sku==='cup'
+     ? /ถ้วย(?:เซรามิก|ส้ม)/.test(name)||(['BU1-5','BU1-7'].includes(account)&&/^ถ้วย(?:\s*-\s*สำเนา)+$/i.test(name.trim()))
+     : !!kw&&name.toLowerCase().includes(kw);
+   const candidates=sku?live.flatMap(a=>a.rows.flatMap(c=>{
+     const key=a.account+':'+c.id;
+     if(!links.has(key)&&(claimed.has(key)||!namedMatch(c.name,a.account)))return [];
+     const obs=reports.get(key);
+     return [{...obs,key,account:a.account,name:c.name,spend:obs?.spend??null,metaGross:obs?.metaGross??null,metaRoas:obs?.metaRoas??null,keywordOnly:!links.has(key)}];
+   })):v.campaigns.filter(x=>(!acct||x.account===acct)&&(x.spend>0||x.metaGross!==null||chatCount(x)!==null));
+   const rows=candidates.sort((a,b)=>(b.spend??-1)-(a.spend??-1)||a.key.localeCompare(b.key));
+   const bad=[...new Set([...v.accounts.filter(x=>!x.ok&&(!acct||x.label===acct)).map(x=>x.label),...live.filter(x=>!x.ok).map(x=>x.account)])];
+   if(!rows.length){await say((bad.length?'ยังตรวจได้ไม่ครบ ('+bad.join(', ')+') · ':'')+(sku?'ไม่พบแคมเปญของสินค้านี้ที่เปิดอยู่':'ไม่พบแคมเปญที่มีข้อมูลในช่วงนี้'));return true;}
+   listing={rows,page:0,day:d,onlyOn:!!sku,candidates:rows.filter(x=>x.keywordOnly).length,label:p?.name||scope||'ทุกบัญชี',bad,truncated:!sku&&v.spentRows.length>v.campaigns.filter(x=>x.spend>0).length,until:now()+life};
    await pageCampaigns();return true;
  }
  return async function run(m) {
@@ -216,7 +239,10 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
    else if(/^(?:คำนวณ|คำนวน)แอด[ \t]+/.test(raw))raw=raw.replace(/^(?:คำนวณ|คำนวน)แอด[ \t]+/,'/calc ');
    
    if(alias?.product&&!hub){await say('ยังไม่พร้อมอ่านค่าแอดรายสินค้า');return true;}
-   if(hub&&await hub.telegram({m:alias?.product?{...m,text:raw}:m,send,owner}))return true;
+   const roas=/^\/roas(?:@[A-Za-z0-9_]+)?(?:[ \t]+([^ \t]+))?(.*)$/i.exec(raw);
+   const productArg=roas?.[1];
+   const normalizedReport=roas?'/roas'+(productArg?' '+(productKeys[productArg.toLowerCase()]??productArg):'')+roas[2]:null;
+   if(hub&&await hub.telegram({m:normalizedReport?{...m,text:normalizedReport}:alias?.product?{...m,text:raw}:m,send,owner}))return true;
    const x=/^\/(start|help|ads|calc|cpm|pause|resume|confirm|cancel|pin)(?:@[A-Za-z0-9_]+)?(?:\s+(.+))?$/i.exec(raw);
    if(!x)return false;
    const action=x[1].toLowerCase(),args=(x[2]||'').trim().split(/\s+/).filter(Boolean);
@@ -356,8 +382,16 @@ function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log
            record={key:f,id:m.message_id,pinned:false};
            savePin(record);
          }
+         const version=hash(pinnedGuide);
+         if(record.pinned&&!record.version){
+           await api(c.token,'editMessageText',{chat_id:owner,message_id:record.id,text:pinnedGuide,link_preview_options:{is_disabled:true}});
+           record={...record,version};savePin(record);
+         } else if(record.pinned&&record.version!==version){
+           await api(c.token,'editMessageText',{chat_id:owner,message_id:record.id,text:pinnedGuide,link_preview_options:{is_disabled:true}});
+           record={...record,version};savePin(record);
+         }
          if(await api(c.token,'pinChatMessage',{chat_id:owner,message_id:record.id,disable_notification:true})!==true)throw Error('Telegram did not confirm pin');
-         savePin({...record,pinned:true});
+         savePin({...record,pinned:true,version});
          logger('TELEGRAM_CAMPAIGNS GUIDE_PINNED');
        };
        runner=createCommands({graph,owner,ids,send,hub,pinGuide});
