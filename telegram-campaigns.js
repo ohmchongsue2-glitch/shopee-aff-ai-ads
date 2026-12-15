@@ -151,6 +151,24 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
      s.rows.slice(start,end).map((x,i)=>(start+i+1)+'. '+safeName(x.name)+' ['+x.account+']'+(x.keywordOnly?' · ยังไม่จับคู่':'')+'\nแอด '+unit(x.spend)+' · ซื้อ Meta '+unit(x.metaGross)+' · เริ่มแชท '+count(chatCount(x))+' · ROAS '+ratio(x.metaRoas)).join('\n\n')+
      '\n\nพิมพ์เลขเพื่อดูรายละเอียด'+(end<s.rows.length?' · ถัดไป':'')+(start?' · ก่อนหน้า':'')+'\n— = ไม่มีข้อมูล ไม่ใช่ 0 · ยอด Meta ไม่ใช่ยอดรับเงินจริง');
  }
+ async function sendAllProductCampaigns(s){
+   const title='📊 แคมเปิดอยู่: '+s.label+' · '+s.rows.length+' แคม · '+s.day+' (เวลาไทย)';
+   const caveats=(s.bad.length?'\nข้อมูลบางส่วนอ่านไม่สำเร็จ: '+s.bad.join(', '):'')+
+     (s.candidates?'\n* ยังไม่จับคู่ '+s.candidates+' แคม ไม่รวมในยอดสรุปสินค้า':'');
+   const blocks=[];
+   let entries=[],len=0;
+   for(const [i,x] of s.rows.entries()){
+     const row=(i+1)+'. '+safeName(x.name)+' ['+x.account+']'+(x.keywordOnly?' * ยังไม่จับคู่':'')+
+       '\nแอด '+unit(x.spend)+' · ซื้อ '+unit(x.metaGross)+' · แชท '+count(chatCount(x))+' · ROAS '+ratio(x.metaRoas);
+     if(entries.length&&len+row.length+2>3150){blocks.push(entries);entries=[];len=0;}
+     entries.push(row);len+=row.length+2;
+   }
+   if(entries.length)blocks.push(entries);
+   for(const [i,part] of blocks.entries()){
+     const header=title+(blocks.length>1?' · ส่วน '+(i+1)+'/'+blocks.length:'')+(i===0?caveats:'');
+     await say(header+'\n\n'+part.join('\n\n')+'\n\nพิมพ์เลขเพื่อดูรายละเอียด · — คือไม่มีข้อมูล ไม่ใช่ 0 · ยอดซื้อเป็นยอดที่ Meta นับ');
+   }
+ }
  async function campaignCommand(raw,{liveTest=false}={}){
    const nav=/^(?:(?:แคม(?:เปญ)?|ข้อ)\s*)?([1-9]\d{0,3})$/.exec(raw);
    if(nav||raw==='ถัดไป'||raw==='ก่อนหน้า'){
@@ -217,9 +235,10 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
    })):v.campaigns.filter(x=>(!acct||x.account===acct)&&(x.spend>0||x.metaGross!==null||chatCount(x)!==null));
    const rows=candidates.sort((a,b)=>(b.spend??-1)-(a.spend??-1)||a.key.localeCompare(b.key));
    const bad=[...new Set([...v.accounts.filter(x=>!x.ok&&(!acct||x.label===acct)).map(x=>x.label),...live.filter(x=>!x.ok).map(x=>x.account)])];
-   if(!rows.length){await say((liveTest?'ทดสอบรายงานถ้วยส้ม · ':'')+(bad.length?'ยังตรวจได้ไม่ครบ ('+bad.join(', ')+') · ':'')+(sku?'ไม่พบแคมเปญของสินค้านี้ที่เปิดอยู่':'ไม่พบแคมเปญที่มีข้อมูลในช่วงนี้'));return true;}
+   if(!rows.length){await say((liveTest?'รายงานแคมเปญนก · ':'')+(bad.length?'ยังตรวจได้ไม่ครบ ('+bad.join(', ')+') · ':'')+(sku?'ไม่พบแคมเปญของสินค้านี้ที่เปิดอยู่':'ไม่พบแคมเปญที่มีข้อมูลในช่วงนี้'));return true;}
    listing={rows,page:0,day:d,onlyOn:!!sku,candidates:rows.filter(x=>x.keywordOnly).length,label:p?.name||scope||'ทุกบัญชี',bad,truncated:!sku&&v.spentRows.length>v.campaigns.filter(x=>x.spend>0).length,until:now()+life};
-   await pageCampaigns();if(!liveTest)logger('TELEGRAM_CAMPAIGNS REPORT_RESULT_SENT');return true;
+   if(sku)await sendAllProductCampaigns(listing);else await pageCampaigns();
+   if(!liveTest)logger('TELEGRAM_CAMPAIGNS REPORT_RESULT_SENT');return true;
  }
  const run=async function run(m) {
    if(!isOwner(m,owner)||!Number.isInteger(m.date)||Math.abs(now()/1000-m.date)>240) return false;
@@ -320,7 +339,7 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
    }catch(e){await say(e?.metaRate?'Meta จำกัดคำขอชั่วคราว จึงหยุดทำรายการต่อ':'ยังอ่านหรือยืนยันข้อมูล Meta ไม่สำเร็จ ไม่ได้เปลี่ยนสถานะจากข้อมูลที่อ่านไม่ได้');}
    return true;
  };
- Object.defineProperty(run,'checkCupCampaigns',{value:()=>campaignCommand('/campaigns ถ้วยส้ม',{liveTest:true})});
+ Object.defineProperty(run,'checkBirdCampaigns',{value:()=>campaignCommand('/campaigns นก',{liveTest:true})});
  return run;
 }
 function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log, env=process.env, hub=null}) {
@@ -329,7 +348,7 @@ function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log
  if(!labels.every(a=>idOK(ids[a]))||new Set(Object.values(ids)).size!==3){logger('TELEGRAM_CAMPAIGNS ACCOUNT_SCOPE_UNCONFIGURED');return;}
  const file=path.join(dir,'telegram-campaign-offset.json');
  const pinFile=path.join(dir,'telegram-campaign-guide.json');
- let pinInitAttempted=false,liveCupCheckAttempted=false;
+ let pinInitAttempted=false,liveBirdCheckAttempted=false;
  function readPin(key){
    try{const j=JSON.parse(fs.readFileSync(pinFile,'utf8'));return j.key===key&&Number.isSafeInteger(j.id)&&j.id>0?j:null;}
    catch(e){if(e.code==='ENOENT')return null;throw e;}
@@ -401,19 +420,19 @@ function installPolling({dir, tgConfig, graph, fetcher=fetch, logger=console.log
        note('READY @'+String(bot.username||'').replace(/[^a-zA-Z0-9_]/g,'')+' (pause/resume with confirmation; numbered campaign report)');
        // One-time, owner-requested read-only production check. No admin commands or ad writes.
        const liveCheckTime=Date.now();
-       if(!liveCupCheckAttempted&&bot.username==='Xhud_bot'&&hub?.report&&
-          liveCheckTime>=Date.parse('2026-12-15T03:55:00Z')&&liveCheckTime<Date.parse('2026-12-15T04:08:00Z')){
-         liveCupCheckAttempted=true;
+       if(!liveBirdCheckAttempted&&bot.username==='Xhud_bot'&&hub?.report&&
+          liveCheckTime>=Date.parse('2026-12-15T04:08:00Z')&&liveCheckTime<Date.parse('2026-12-15T04:23:00Z')){
+         liveBirdCheckAttempted=true;
          void (async()=>{
-           const once=path.join(dir,'telegram-cup-live-check-20261215.flag');
+           const once=path.join(dir,'telegram-bird-all-20261215.flag');
            try{
              fs.mkdirSync(dir,{recursive:true,mode:0o700});
              fs.closeSync(fs.openSync(once,'wx',0o600));
-           }catch(e){if(e.code!=='EEXIST')logger('TELEGRAM_CAMPAIGNS CUP_LIVE_CHECK_STORAGE_ERROR');return;}
+           }catch(e){if(e.code!=='EEXIST')logger('TELEGRAM_CAMPAIGNS BIRD_ALL_CHECK_STORAGE_ERROR');return;}
            try{
-             const ok=await runner.checkCupCampaigns();
-             if(ok)logger('TELEGRAM_CAMPAIGNS CUP_LIVE_CHECK_DELIVERED');
-           }catch{logger('TELEGRAM_CAMPAIGNS CUP_LIVE_CHECK_FAILED');}
+             const ok=await runner.checkBirdCampaigns();
+             if(ok)logger('TELEGRAM_CAMPAIGNS BIRD_ALL_CHECK_DELIVERED');
+           }catch{logger('TELEGRAM_CAMPAIGNS BIRD_ALL_CHECK_FAILED');}
          })();
        }
        if(!pinInitAttempted&&bot.username==='Xhud_bot'&&Date.now()<pinRequestedUntil){
