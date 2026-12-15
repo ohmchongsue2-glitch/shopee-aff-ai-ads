@@ -55,7 +55,42 @@ function calc(p,s,ads){
  return {gross,orders,cost,vat,shipping,ads,effective,profit:pre===null||effective===null?null:pre-effective,
  roas:gross===null||!ads?null:gross/ads,be:pre>0?gross/pre*(p.adVat?1.07:1):null,cpa:!orders||effective===null?null:Math.round(effective/orders)};
 }
-function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
+async function hourlyAdvice(r,live,advise){
+ const enabled=new Map(live.map(x=>[x.label,x.enabled]));
+ const prior=r.history.findLast(x=>x.metric==='meta-v1');
+ const picks=[];
+ for(const x of r.rows){
+  if(!x.links.length||!Number.isFinite(x.ads)||x.ads<=0)continue;
+  const isOn=x.links.some(k=>{const [a,id]=k.split(':');return enabled.get(a)?.has(id);});
+  if(!isOn)continue;
+  const tracked=x.metaRoas??(x.metaPartial!=null?x.metaPartial/x.ads:null);
+  const comparable=prior?.rows.find(y=>y.sku===x.sku&&y.mapping===x.mapping);
+  const spendChange=pct(x.ads,comparable?.ads);
+  const incomplete=x.metaGross==null||x.metaOrders?.missing>0||r.accounts.some(a=>!a.ok);
+  const gap=tracked!=null&&x.offerBE?tracked-x.offerBE:null;
+  let kind='watch',action='เฝ้าดู',why='';
+  if(incomplete){kind='incomplete';why='ยอดซื้อยังไม่ครบ'+(tracked!=null?' · ROAS ที่เห็น '+tracked.toFixed(2)+'×':'');}
+  else if(gap!==null&&gap<=-0.1&&(x.metaOrders?.count??0)>=3&&x.ads>=10000){kind='review';action='ทบทวนงบ';why='ROAS '+tracked.toFixed(2)+'× ต่ำกว่าเกณฑ์ '+x.offerBE.toFixed(2)+'×';}
+  else if(gap!==null){why='ROAS '+tracked.toFixed(2)+'× เทียบเกณฑ์ '+x.offerBE.toFixed(2)+'×';}
+  else {why='ยังไม่มีเกณฑ์คุ้มทุนหรือยอดซื้อพอให้เทียบ';}
+  picks.push({name:x.name,action,why,kind,spend:x.ads/100,roas:tracked,breakEven:x.offerBE,spendChange,purchases:x.metaOrders?.count??null});
+ }
+ if(!picks.length)return {text:'🧭 แนะนำรอบนี้: ยังไม่มีแคมที่เปิดและมีค่าแอดให้ประเมิน',via:'SKIPPED'};
+ picks.sort((a,b)=>(b.kind==='review')-(a.kind==='review')||b.spend-a.spend);
+ const considered=picks.slice(0,16),defaults=considered.slice(0,3);
+ let selected=defaults,via='FALLBACK';
+ if(advise){
+  try{
+   const input=considered.map(({kind,spend,roas,breakEven,spendChange,purchases},i)=>({id:i+1,kind,spend,roas,breakEven,spendChange,purchases}));
+   const ids=await advise(input);
+   if(!Array.isArray(ids)||ids.length<1||ids.length>3||new Set(ids).size!==ids.length||ids.some(i=>!Number.isInteger(i)||i<1||i>considered.length))throw Error('format');
+   selected=ids.map(i=>considered[i-1]);via='AI';
+  }catch{}
+ }
+ return {text:(via==='AI'?'🧭 AI แนะนำรอบนี้':'🧭 สรุปตามเกณฑ์ (AI ไม่พร้อม)')+
+   '\n'+selected.map(x=>'• '+x.name+': '+x.action+' ('+x.why+')').join('\n'),via};
+}
+function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=console.log}){
  const file=path.join(dir,'product-hub-v1.json'), base=()=>new URL(env.APP_ORIGIN||'https://shopee-aff-ai-ads-production.up.railway.app').origin+'/roas.html';
  let state;
  function read(){
@@ -289,10 +324,13 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
   try{
    const s=read();if(!s.hourly||s.last===h||!Object.keys(s.products).length)return;
    const [r,live]=await Promise.all([report(t.slice(0,10)),currentlyOn()]),list=messages(r,null,h,live);
+   const tip=await hourlyAdvice(r,live,advise);
+   const first=tip.text+'\n\n'+list[0];
+   if(first.length<=3980)list[0]=first;else list.unshift(tip.text);
    if(route!==receiver||!receiver.verified()||!read().hourly)return;
    update(x=>{x.last=h;x.history=[...x.history,{hour:h,metric:'meta-v1',rows:r.rows.map(({sku,name,ads,gross,roas,profit,mapping,metaRoas,metaType})=>({sku,name,ads,gross,roas,profit,mapping,metaRoas,metaType}))}].slice(-744);});
    for(const m of list){if(route!==receiver||!receiver.verified())return;await receiver.send(receiver.owner,m);}
-   logger('PRODUCT_HUB HOURLY_DELIVERED');
+   logger('PRODUCT_HUB HOURLY_DELIVERED '+tip.via);
   }catch{retry=now()+120000;logger('PRODUCT_HUB HOURLY_TEMPORARY_ERROR');}finally{busy=false;}
  }
  async function telegram({m,send,owner}){
@@ -383,4 +421,4 @@ function createHub({dir,graph,env=process.env,now=Date.now,logger=console.log}){
  }
  return{mount,telegram,authorize,report,product,sale,tick,importDaily,previewTest,sendTest};
 }
-module.exports={createHub,calc};
+module.exports={createHub,calc,hourlyAdvice};

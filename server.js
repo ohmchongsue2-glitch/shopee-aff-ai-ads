@@ -118,7 +118,20 @@ app.post('/api/telegram/report',async(q,s)=>{try{const account=cfg().account;if(
 
 setInterval(checkNotifications,60000).unref();
 const hubGraph=(route,opt,raw)=>meta(route,opt,undefined,raw);
-const productHub=require('./product-hub').createHub({dir:settingsDir,graph:hubGraph});
+async function rankHourlyAds(rows){
+ const key=cfg().openai;if(!key)throw Error('offline');
+ const r=await fetch('https://api.openai.com/v1/responses',{method:'POST',signal:AbortSignal.timeout(8000),
+  headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
+  body:JSON.stringify({model:'gpt-5.6-luna',store:false,max_output_tokens:256,
+   instructions:'Select up to three rows for a short hourly Meta ad review. Return only a JSON object with ids: an array of selected integer row IDs, most important first. Rows are anonymous aggregate metrics. Prioritize material ROAS below break-even when kind is review, then high spend and incomplete data. Do not infer profit, request any action, or invent numbers.',
+   input:JSON.stringify(rows)})});
+ if(!r.ok)throw Error('unavailable');
+ const j=await r.json();
+ const str=j.output?.flatMap(o=>o.type==='message'?(o.content||[]):[]).filter(c=>c.type==='output_text').map(c=>c.text).join('');
+ if(!str||str.length>120)throw Error('format');
+ return JSON.parse(str).ids;
+}
+const productHub=require('./product-hub').createHub({dir:settingsDir,graph:hubGraph,advise:rankHourlyAds});
 productHub.mount(app);
 require('./telegram-campaigns').installPolling({dir:settingsDir,tgConfig,graph:hubGraph,hub:productHub});
 
