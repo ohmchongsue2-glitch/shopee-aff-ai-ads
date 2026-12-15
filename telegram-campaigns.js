@@ -147,9 +147,10 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
  const count=n=>n==null?'—':n.toLocaleString('th-TH');
  const ratio=n=>n==null?'—':n.toFixed(2)+'×';
  const chatCount=x=>x.actions?.['onsite_conversion.messaging_conversation_started_7d']??null;
- const campaignOrderCost=x=>{const p=purchaseCost([x]);return 'ออเดอร์ Meta '+count(p.count)+' · ค่าแอด/ออเดอร์ '+unit(p.cpa);};
- const summaryOrderCost=s=>{const p=purchaseCost(s.rows);return 'รวมในรายการ: '+count(p.count)+' ออเดอร์ Meta · ค่าแอด/ออเดอร์ '+unit(p.cpa)+
-   (p.missing||s.bad.length||s.truncated?' (เฉพาะแคมที่มีข้อมูล)':'');};
+ const campaignOrderCost=(x,type)=>{const p=purchaseCost([x],type);return 'ออเดอร์ Meta '+count(p.count)+' · ค่าแอด/ออเดอร์ '+unit(p.cpa);};
+ const summaryOrderCost=s=>{const p=s.purchase;return 'รวมในรายการ: '+count(p.count)+' ออเดอร์ Meta · ค่าแอด/ออเดอร์ '+unit(p.cpa)+
+   (p.missing||s.bad.length||s.truncated?' (เฉพาะแคมที่มีข้อมูลเทียบกันได้)':'')+
+   (p.excludedSpend>0?'\nค่าแอดที่ไม่ถูกนำมาคำนวณ: '+unit(p.excludedSpend):'');};
  const nPage=8,life=15*60000;
  const candidateLabel='เจอจากชื่อแคม · ยังไม่รวมในยอดสรุปสินค้า';
  function pageCampaigns(){
@@ -158,7 +159,7 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
    return say('📊 แคมเปญ '+s.label+' · '+s.day+' (เวลาไทย)'+(s.onlyOn?'\nเฉพาะแคมที่เปิดอยู่ตอนนี้ · รวมตัวที่ยังไม่มีข้อมูลการใช้เงิน':'')+'\nเรียงตามค่าแอด · '+(start+1)+'–'+end+' จาก '+s.rows.length+
      (s.truncated?' (แสดงจากรายงานสูงสุด 500 แคม)':'')+hint+
      (s.candidates?'\n'+candidateLabel+': '+s.candidates+' แคม':'')+'\n'+summaryOrderCost(s)+'\n\n'+
-     s.rows.slice(start,end).map((x,i)=>(start+i+1)+'. '+safeName(x.name)+' ['+x.account+']'+(x.keywordOnly?' · ยังไม่จับคู่':'')+'\nแอด '+unit(x.spend)+' · ซื้อ Meta '+unit(x.metaGross)+' · เริ่มแชท '+count(chatCount(x))+' · ROAS '+ratio(x.metaRoas)+'\n'+campaignOrderCost(x)).join('\n\n')+
+     s.rows.slice(start,end).map((x,i)=>(start+i+1)+'. '+safeName(x.name)+' ['+x.account+']'+(x.keywordOnly?' · ยังไม่จับคู่':'')+'\nแอด '+unit(x.spend)+' · ซื้อ Meta '+unit(x.metaGross)+' · เริ่มแชท '+count(chatCount(x))+' · ROAS '+ratio(x.metaRoas)+'\n'+campaignOrderCost(x,s.purchase.type)).join('\n\n')+
      '\n\nพิมพ์เลขเพื่อดูรายละเอียด'+(end<s.rows.length?' · ถัดไป':'')+(start?' · ก่อนหน้า':'')+'\n— = ไม่มีข้อมูล ไม่ใช่ 0 · ยอด Meta ไม่ใช่ยอดรับเงินจริง');
  }
  async function sendAllProductCampaigns(s){
@@ -169,7 +170,7 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
    let entries=[],len=0;
    for(const [i,x] of s.rows.entries()){
      const row=(i+1)+'. '+safeName(x.name)+' ['+x.account+']'+(x.keywordOnly?' * ยังไม่จับคู่':'')+
-       '\nแอด '+unit(x.spend)+' · ซื้อ '+unit(x.metaGross)+' · แชท '+count(chatCount(x))+' · ROAS '+ratio(x.metaRoas)+'\n'+campaignOrderCost(x);
+       '\nแอด '+unit(x.spend)+' · ซื้อ '+unit(x.metaGross)+' · แชท '+count(chatCount(x))+' · ROAS '+ratio(x.metaRoas)+'\n'+campaignOrderCost(x,s.purchase.type);
      if(entries.length&&len+row.length+2>3150){blocks.push(entries);entries=[];len=0;}
      entries.push(row);len+=row.length+2;
    }
@@ -193,7 +194,7 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
      if(!x){await say('เลือกเลข 1–'+listing.rows.length+' จากรายการล่าสุด');return true;}
      const chats=chatCount(x),cp=chats>0&&x.spend!==null?x.spend/chats:null;
      await say(n+'. '+safeName(x.name)+'\n'+x.account+' · แคมเปญ ID '+x.key.split(':')[1]+' · '+listing.day+(x.keywordOnly?'\n'+candidateLabel:'')+
-       '\nค่าแอด '+unit(x.spend)+'\nมูลค่าซื้อที่ Meta นับ '+unit(x.metaGross)+'\nเริ่มสนทนา '+count(chats)+' แชท · '+unit(cp)+'/แชท\n'+campaignOrderCost(x)+'\nROAS '+ratio(x.metaRoas)+
+       '\nค่าแอด '+unit(x.spend)+'\nมูลค่าซื้อที่ Meta นับ '+unit(x.metaGross)+'\nเริ่มสนทนา '+count(chats)+' แชท · '+unit(cp)+'/แชท\n'+campaignOrderCost(x,listing.purchase.type)+'\nROAS '+ratio(x.metaRoas)+
        '\n\n— = ไม่มีข้อมูล ไม่ใช่ 0 · ไม่ใช่ยอดรับเงินจริง');
      return true;
    }
@@ -246,7 +247,7 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
    const rows=candidates.sort((a,b)=>(b.spend??-1)-(a.spend??-1)||a.key.localeCompare(b.key));
    const bad=[...new Set([...v.accounts.filter(x=>!x.ok&&(!acct||x.label===acct)).map(x=>x.label),...live.filter(x=>!x.ok).map(x=>x.account)])];
    if(!rows.length){await say((liveTest?'รายงานแคมเปญนก · ':'')+(bad.length?'ยังตรวจได้ไม่ครบ ('+bad.join(', ')+') · ':'')+(sku?'ไม่พบแคมเปญของสินค้านี้ที่เปิดอยู่':'ไม่พบแคมเปญที่มีข้อมูลในช่วงนี้'));return true;}
-   listing={rows,page:0,day:d,onlyOn:!!sku,candidates:rows.filter(x=>x.keywordOnly).length,label:p?.name||scope||'ทุกบัญชี',bad,truncated:!sku&&v.spentRows.length>v.campaigns.filter(x=>x.spend>0).length,until:now()+life};
+   listing={rows,purchase:purchaseCost(rows),page:0,day:d,onlyOn:!!sku,candidates:rows.filter(x=>x.keywordOnly).length,label:p?.name||scope||'ทุกบัญชี',bad,truncated:!sku&&v.spentRows.length>v.campaigns.filter(x=>x.spend>0).length,until:now()+life};
    if(sku)await sendAllProductCampaigns(listing);else await pageCampaigns();
    if(!liveTest)logger('TELEGRAM_CAMPAIGNS REPORT_RESULT_SENT');return true;
  }

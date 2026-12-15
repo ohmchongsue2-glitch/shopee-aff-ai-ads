@@ -35,15 +35,16 @@ function observedActions(rows,type,unavailable){
   spend:known.reduce((n,x)=>n+x.spend,0),missing:rows.length-known.length+unavailable};
 }
 // Keep the spend and purchase denominator on the same set of campaigns.
-function purchaseCost(rows){
+function purchaseCost(rows,fixedType){
  const relevant=rows.filter(x=>x.spend!==null||Object.keys(x.actions??{}).length);
  const matches=(x,k)=>Number.isSafeInteger(x.actions?.[k])&&x.actions[k]>=0&&Number.isSafeInteger(x.spend)&&x.spend>=0;
- const type=metaTypes.find(k=>relevant.length&&relevant.every(x=>matches(x,k)))??
-  metaTypes.find(k=>relevant.some(x=>matches(x,k)));
+ const type=fixedType!==undefined?fixedType:
+  metaTypes.map(k=>({k,n:relevant.filter(x=>matches(x,k)).length})).sort((a,b)=>b.n-a.n).find(x=>x.n>0)?.k??null;
  const known=type?relevant.filter(x=>matches(x,type)):[];
  const count=known.length?known.reduce((n,x)=>n+x.actions[type],0):null;
  const spend=known.reduce((n,x)=>n+x.spend,0);
- return {count,spend,missing:relevant.length-known.length,cpa:count>0?Math.round(spend/count):null};
+ const excludedSpend=relevant.reduce((sum,x)=>sum+(Number.isSafeInteger(x.spend)&&x.spend>=0?x.spend:0),0)-spend;
+ return {type,count,spend,excludedSpend,missing:relevant.length-known.length,cpa:count>0?Math.round(spend/count):null};
 }
 function metaValues(input){
  const out={};

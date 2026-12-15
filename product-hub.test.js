@@ -1,9 +1,15 @@
 'use strict';
 const assert=require('node:assert/strict'), fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {createHub,calc,purchaseCost}=require('./product-hub');
-assert.deepEqual(purchaseCost([{spend:10000,actions:{omni_purchase:1,purchase:1}},{spend:9000,actions:{omni_purchase:3,purchase:3}},{spend:15000,actions:{}}]),{count:4,spend:19000,missing:1,cpa:4750});
+assert.deepEqual(purchaseCost([{spend:10000,actions:{omni_purchase:1,purchase:1}},{spend:9000,actions:{omni_purchase:3,purchase:3}},{spend:15000,actions:{}}]),{type:'omni_purchase',count:4,spend:19000,excludedSpend:15000,missing:1,cpa:4750});
 assert.equal(purchaseCost([{spend:4000,actions:{purchase:0}}]).cpa,null);
 assert.equal(purchaseCost([{spend:null,actions:{}}]).count,null);
+const mixedPurchase=[{spend:10000,actions:{omni_purchase:0}},{spend:20000,actions:{purchase:4}}];
+const chosenPurchase=purchaseCost(mixedPurchase);
+assert.equal(chosenPurchase.type,'omni_purchase');
+assert.equal(chosenPurchase.excludedSpend,20000);
+assert.equal(purchaseCost([mixedPurchase[1]],chosenPurchase.type).count,null);
+assert.equal(purchaseCost([...mixedPurchase,{spend:30000,actions:{purchase:6}}]).cpa,5000);
 const {createCommands}=require('./telegram-campaigns');
 (async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hub-'));
