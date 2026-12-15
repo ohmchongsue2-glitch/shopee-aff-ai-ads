@@ -28,9 +28,9 @@ const pinnedGuide=[
  'ค่าแอดถ้วยส้ม / ค่าแอดนก / ค่าแอดหัวใจ — สรุปสินค้า',
  '/roas cup — ROAS ถ้วยส้ม',
  '/ads all today — ค่าแอดและ CPM ทั้ง 3 บัญชี',
- '/campaigns ถ้วยส้ม — แคมถ้วยส้มที่เปิดอยู่ (ใช้ชื่อสินค้าอื่นแทนได้)',
+ 'แคมนก / แคมหัวใจ / แคมแก้ว / แคมถ้วยส้ม — ดูแคมที่เปิดอยู่',
  '/campaigns all — ทุกแคมในรายงาน',
- '1 / 2 / 3 — ดูรายละเอียด · ถัดไป / ก่อนหน้า — เปลี่ยนหน้า',
+ 'พิมพ์ 1 / 2 / 3 — ดูค่าแอด ยอดซื้อ เริ่มแชท และ ROAS ทีละแคม',
  'เปิดแอด BU1-4 เลขแคมเปญ',
  'ปิดแอด BU1-4 เลขแคมเปญ',
  'ปิดแคมที่25 — ให้บอททวนชื่อแคมลำดับ 25 ก่อนพัก',
@@ -38,7 +38,7 @@ const pinnedGuide=[
  'ใช้ BU1-4 / BU1-5 / BU1-7 · พิมพ์เลขอย่างเดียวไม่เปลี่ยนสถานะแอด',
  '/help — ดูทุกคำสั่ง · /pin — ปักหมุดอีกครั้ง'
 ].join('\n');
-const pinRequestedUntil=Date.parse('2026-12-15T04:50:00Z');
+const pinRequestedUntil=Date.parse('2026-12-15T14:45:00Z');
 
 // Plain Thai requests are read-only aliases, never another path to write commands.
 function readOnlyAlias(input, ms) {
