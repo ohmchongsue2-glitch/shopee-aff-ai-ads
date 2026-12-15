@@ -70,6 +70,42 @@ const {createCommands}=require('./telegram-campaigns');
  assert.deepEqual(hub.importDaily([past,past]),{added:1,skipped:1});
  const imported=(await hub.report('2026-12-13')).rows.find(x=>x.sku==='bird');assert.equal(imported.cost,110200);assert.equal(imported.ads,null);
  await runner({...m,date:Math.floor(clock/1000),text:'/hourly off'});assert.equal((await hub.report('2026-12-14')).hourly,false);
+
+ // Live-shaped test: future IDs are discovered from current insights, without editing saved products.
+ const fixtureRows=[
+  ['661101','นกยอดซื้อ / นำเข้าตามเทรนด์ BY ร้านแป๋ม','100.00','300.00'],
+  ['661102','นำเข้าตามเทรนด์ / แคมใหม่','40.00',null],
+  ['661103','โคมไฟวินเทจ / แก้วน้ำก็บความเย็น / 04','25.00','100.00'],
+  ['661104','แก้ว เก็บความเย็น / แคมใหม่','35.00','125.00'],
+  ['661105','ไฟปักสนาม / สินค้านำเข้า','12.00',null],
+  ['661106','นำเข้าตามเทรนด์ / แก้วน้ำเก็บความเย็น','11.00',null],
+  ['661107','นำเข้าตามเทรนด์ / ผูกเองเป็นหัวใจ','15.00',null],
+  ['661108','ชุดถ้วยเซรามิก','10.00',null]
+ ];
+ let aggFail=false;
+ const autoGraph=async raw=>{
+  const u=new URL('https://example.test'+raw), aid=u.pathname.match(/act_(\d+)/)?.[1];
+  if(!aid)return {id:u.pathname.slice(1),account_id:'111111'};
+  if(aggFail&&aid==='333333')throw Error('unavailable account');
+  if(u.pathname.endsWith('/campaigns'))return {data:aid==='111111'?fixtureRows.map(([id])=>({id,status:'ACTIVE'})):[]};
+  if(!u.pathname.endsWith('/insights'))return {account_id:aid,currency:'THB',timezone_name:'Asia/Bangkok'};
+  const d=JSON.parse(u.searchParams.get('time_range')).since;
+  return {data:aid==='111111'?fixtureRows.map(([campaign_id,campaign_name,spend,value])=>({
+   campaign_id,campaign_name,spend,impressions:'500',action_values:value?[{action_type:'omni_purchase',value}]:[],account_currency:'THB',date_start:d,date_stop:d})):[]};
+ };
+ const autoHub=createHub({dir:path.join(dir,'names'),graph:autoGraph,env,now:()=>clock,logger:()=>{}});
+ for(const [sku,name,links] of [['bird','นก',['BU1-4:661101']],['cupglass','แก้ว',[]],['heart','หัวใจ',['BU1-4:661107']]])await autoHub.product({sku,name,links,unitCost:80,shipping:18});
+ const named=await autoHub.report('2026-12-14'),select=k=>named.rows.find(r=>r.sku===k),row=k=>named.campaigns.find(r=>r.key==='BU1-4:'+k);
+ assert.equal(select('bird').ads,14000);assert.equal(select('bird').metaPartial,30000);assert.equal(select('bird').metaGross,null);assert.deepEqual(select('bird').links,['BU1-4:661101']);assert.deepEqual(select('bird').autoLinks,['BU1-4:661102']);
+ assert.equal(select('cupglass').ads,6000);assert.equal(select('cupglass').metaGross,22500);assert.equal(select('cupglass').metaRoas,3.75);
+ assert.deepEqual(named.unmapped,{count:3,spend:3300});
+ assert.equal(row('661103').matchSource,'name');assert.equal(row('661104').mappedSku,'cupglass');assert.equal(row('661107').matchSource,'manual');assert.equal(row('661107').mappedSku,'heart');assert.equal(row('661106').mapped,false);
+ let autoMessage='';
+ await autoHub.telegram({m:{text:'/roas bird'},owner:'554433',send:async(_,body)=>{autoMessage+=body;}});
+ assert.match(autoMessage,/รวมแคมที่จับจากชื่อ 1 แคม/);assert.match(autoMessage,/ROAS รวมค่าแอด 2\.14×/);assert.match(autoMessage,/ใช้เงิน 2 แคม/);
+ aggFail=true;clock+=121000;
+ const partialAuto=(await autoHub.report('2026-12-14')).rows.find(r=>r.sku==='bird');
+ assert.equal(partialAuto.ads,null);assert.equal(partialAuto.partialSpend,14000);
  console.log('product hub: math, stale/partial data, campaign ownership, dedupe, owner-only commands, daily storage, route and hourly restart passed');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -227,8 +227,8 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
    });
    const fallbacks={rows:[],campaigns:[],spentRows:[],accounts:labels.map(label=>({label,ok:false}))};
    const [v,live]=await Promise.all([timeout(hub.report(d),fallbacks,22000),sku?Promise.all(labels.map(account=>timeout(activeFor(account),{account,ok:false,rows:[]},22000))):[]]);
-   const p=sku?v.rows.find(x=>x.sku===sku):null,links=new Set(p?.links??[]);
-   const claimed=new Set(v.rows.flatMap(x=>x.links??[])),kw=sku?keywords[sku]:null;
+   const p=sku?v.rows.find(x=>x.sku===sku):null,links=new Set(p?.effectiveLinks??p?.links??[]);
+   const claimed=new Set(v.rows.flatMap(x=>x.effectiveLinks??x.links??[])),kw=sku?keywords[sku]:null;
    const reports=new Map(v.campaigns.map(x=>[x.key,x]));
    const namedMatch=(name,account)=>sku==='cup'
      ? /ถ้วย(?:เซรามิก|ส้ม)/.test(name)||(['BU1-5','BU1-7'].includes(account)&&/^ถ้วย(?:\s*-\s*สำเนา)+$/i.test(name.trim()))

@@ -10,6 +10,14 @@ const sku=x=>typeof x==='string'&&/^[a-z0-9][a-z0-9_-]{0,19}$/.test(x)&&!['const
 const clean=(x,n=80)=>String(x??'').replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,n);
 const err=m=>Object.assign(Error(m),{known:true});
 const fmt=n=>n==null?'—':(n/100).toLocaleString('th-TH',{minimumFractionDigits:2,maximumFractionDigits:2});
+// Explicit campaign links win. Use only specific, unambiguous aliases.
+function namedProduct(name){
+ const text=String(name??'').normalize('NFC').replace(/[\s\u200b-\u200d\ufeff]+/gu,'');
+ const bird=text.includes('นำเข้าตามเทรนด์'),glass=/แก้ว(?:น้ำ)?(?:เก็บ|ก็บ)ความเย็น/u.test(text);
+ return bird===glass?null:bird?'bird':'cupglass';
+}
+const autoProducts=new Set(['bird','cupglass']);
+const reportLinks=p=>p.effectiveLinks??p.links;
 const metaTypes=['omni_purchase','purchase','onsite_conversion.purchase','onsite_conversion.messaging_purchase'];
 const conversationType='onsite_conversion.messaging_conversation_started_7d';
 function actionCounts(input){
@@ -60,8 +68,8 @@ async function hourlyAdvice(r,live,advise){
  const prior=r.history.findLast(x=>x.metric==='meta-v1');
  const picks=[];
  for(const x of r.rows){
-  if(!x.links.length||!Number.isFinite(x.ads)||x.ads<=0)continue;
-  const isOn=x.links.some(k=>{const [a,id]=k.split(':');return enabled.get(a)?.has(id);});
+  if(!reportLinks(x).length||!Number.isFinite(x.ads)||x.ads<=0)continue;
+  const isOn=reportLinks(x).some(k=>{const [a,id]=k.split(':');return enabled.get(a)?.has(id);});
   if(!isOn)continue;
   const tracked=x.metaRoas??(x.metaPartial!=null?x.metaPartial/x.ads:null);
   const comparable=prior?.rows.find(y=>y.sku===x.sku&&y.mapping===x.mapping);
@@ -212,16 +220,27 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
  }
  async function report(d){
   if(!day(d)||d>local(now()).slice(0,10))throw err('เลือกวันที่ไม่เกินวันนี้');
-  const a=await ads(d),s=read(),by=new Map(a.rows.map(x=>[x.key,x])),status=new Map(a.accounts.map(x=>[x.label,x.ok&&x.hasRows])),claimed=new Set();
-  const rows=Object.values(s.products).map(p=>{
-   p.links.forEach(x=>claimed.add(x));const matches=p.links.map(x=>by.get(x)).filter(Boolean),partialSpend=matches.length?matches.reduce((t,x)=>t+x.spend,0):null;
-   const spend=p.links.length&&p.links.every(x=>status.get(x.split(':')[0]))?(partialSpend??0):null;
+  const a=await ads(d),s=read(),by=new Map(a.rows.map(x=>[x.key,x])),status=new Map(a.accounts.map(x=>[x.label,x.ok&&x.hasRows]));
+  const products=Object.values(s.products),manual=new Map(products.flatMap(p=>p.links.map(k=>[k,p.sku]))),auto=new Map();
+  for(const c of a.rows){
+   if(manual.has(c.key))continue;
+   const key=namedProduct(c.name);
+   if(key&&Object.hasOwn(s.products,key))auto.set(c.key,key);
+  }
+  const claimed=new Map([...manual,...auto]),namedBy=new Map();
+  for(const [k,key] of auto){if(!namedBy.has(key))namedBy.set(key,[]);namedBy.get(key).push(k);}
+  const rows=products.map(p=>{
+   const autoLinks=namedBy.get(p.sku)??[],effectiveLinks=[...p.links,...autoLinks];
+   const matches=effectiveLinks.map(x=>by.get(x)).filter(Boolean),partialSpend=matches.length?matches.reduce((t,x)=>t+x.spend,0):null;
+   // A failed account may contain unobserved new matches; never imply these totals are complete.
+   const missingAccount=autoProducts.has(p.sku)&&a.accounts.some(x=>!x.ok);
+   const spend=!missingAccount&&effectiveLinks.length&&effectiveLinks.every(x=>status.get(x.split(':')[0]))?(partialSpend??0):null;
    const imp=matches.reduce((t,x)=>t+x.imp,0),input=s.sales[d+'/'+p.sku]??null;
    const active=matches.filter(x=>x.spend>0||x.imp>0||Object.keys(x.meta).length>0||Object.keys(x.actions).length>0);
    const metaType=spend!==null&&active.length?metaTypes.find(k=>active.every(x=>Object.hasOwn(x.meta,k)))??null:null;
    const seenType=metaType||metaTypes.find(k=>active.some(x=>Object.hasOwn(x.meta,k)))||null;
    const known=seenType?active.filter(x=>Object.hasOwn(x.meta,seenType)):[];
-   const unavailable=p.links.filter(x=>!a.accounts.find(ac=>ac.label===x.split(':')[0])?.ok).length;
+   const unavailable=effectiveLinks.filter(x=>!a.accounts.find(ac=>ac.label===x.split(':')[0])?.ok).length;
    const chats=observedActions(active,conversationType,unavailable);
    // Select one purchase event type; overlapping purchase aliases must not be added together.
    const orderType=[...new Set([metaType,...metaTypes].filter(Boolean))].find(k=>active.length&&active.every(x=>Object.hasOwn(x.actions,k)))??(seenType&&active.some(x=>Object.hasOwn(x.actions,seenType))?seenType:metaTypes.find(k=>active.some(x=>Object.hasOwn(x.actions,k))));
@@ -236,13 +255,13 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
    const metaRoas=metaGross!==null&&spend>0?metaGross/spend:null;
    const observedSpend=known.length?known.reduce((sum,x)=>sum+x.spend,0):null;
    const observedRoas=metaGross===null&&metaPartial!==null&&observedSpend>0?metaPartial/observedSpend:null;
-   const mapping=createHash('sha256').update([...p.links].sort().join('|')).digest('hex').slice(0,20);
-   return {...p,offerPrice:offerOf(p),offerBE:offerBreakEven(p),productSettings:{shipping:p.shipping,vat:p.vat,adVat:p.adVat},...calc({...p,...input?.settings},input,spend),input,partialSpend,metaGross,metaPartial,metaMissing,metaCount:known.length,metaRoas,observedRoas,observedSpend,metaType,chats,metaOrders,closeRate,mapping,seen:matches.length,cpm:spend!==null&&imp?Math.round(spend*1000/imp):null};
+   const mapping=createHash('sha256').update([...effectiveLinks].sort().join('|')).digest('hex').slice(0,20);
+   return {...p,effectiveLinks,autoLinks,offerPrice:offerOf(p),offerBE:offerBreakEven(p),productSettings:{shipping:p.shipping,vat:p.vat,adVat:p.adVat},...calc({...p,...input?.settings},input,spend),input,partialSpend,metaGross,metaPartial,metaMissing,metaCount:known.length,metaRoas,observedRoas,observedSpend,metaType,chats,metaOrders,closeRate,mapping,seen:matches.length,cpm:spend!==null&&imp?Math.round(spend*1000/imp):null};
   });
   return {date:d,at:new Date(a.at).toISOString(),hourly:s.hourly,accounts:a.accounts,rows,
    spentRows:a.rows.filter(x=>x.spend>0).map(x=>({key:x.key,account:x.account})),
    unmapped:a.rows.filter(x=>!claimed.has(x.key)&&x.spend>0).reduce((t,x)=>({count:t.count+1,spend:t.spend+x.spend}),{count:0,spend:0}),
-   campaigns:a.rows.map(x=>{const metric=metaTypes.find(k=>Object.hasOwn(x.meta,k))??null;const metaGross=metric===null?null:x.meta[metric];return {...x,mapped:claimed.has(x.key),metaGross,metaRoas:metaGross!==null&&x.spend>0?metaGross/x.spend:null};}).sort((x,y)=>y.spend-x.spend).slice(0,500),history:s.history.filter(x=>x.hour.startsWith(d)).slice(-24)};
+   campaigns:a.rows.map(x=>{const metric=metaTypes.find(k=>Object.hasOwn(x.meta,k))??null;const metaGross=metric===null?null:x.meta[metric];return {...x,mapped:claimed.has(x.key),mappedSku:claimed.get(x.key)??null,matchSource:manual.has(x.key)?'manual':auto.has(x.key)?'name':null,metaGross,metaRoas:metaGross!==null&&x.spend>0?metaGross/x.spend:null};}).sort((x,y)=>y.spend-x.spend).slice(0,500),history:s.history.filter(x=>x.hour.startsWith(d)).slice(-24)};
  }
  function messages(r,key,hour=null,live=[]){
   const rows=r.rows.filter(x=>!key||x.sku===key);
@@ -300,8 +319,8 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
     '\nต้นทุนต่อการเริ่มสนทนา '+chatCost+
     '\nออเดอร์ที่ Meta นับ '+(orders.count===null?'—':orders.count+' ออเดอร์')+coverage(orders)+
     '\nอัตราปิดการขายโดยประมาณ '+closeText;
-   const line=!x.links.length?name+'\nยังไม่ได้จับคู่แคมเปญ':name+
-    '\nแอด '+(x.ads===null?'—':'฿'+fmt(x.ads))+' · '+pctLabel(spendPct)+
+   const line=!reportLinks(x).length?name+'\nยังไม่ได้จับคู่แคมเปญ':name+
+    '\nแอด '+(x.ads===null?'—':'฿'+fmt(x.ads))+' · '+pctLabel(spendPct)+(x.autoLinks?.length?'\nรวมแคมที่จับจากชื่อ '+x.autoLinks.length+' แคม':'')+
     '\n'+(x.metaRoas!==null?'ROAS '+x.metaRoas.toFixed(2)+'× · '+pctLabel(roasPct):
      x.metaPartial!==null&&x.ads>0?'ROAS รวมค่าแอด '+(x.metaPartial/x.ads).toFixed(2)+'× (ยอดซื้อยังไม่ครบ)':'ROAS —')+
     (x.metaGross===null&&x.observedRoas!==null?'\nROAS เฉพาะ '+x.metaCount+' แคม '+x.observedRoas.toFixed(2)+'× (ค่าแอด ฿'+fmt(x.observedSpend)+')':'')+
@@ -309,7 +328,7 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
     '\nมูลค่าซื้อ Meta '+(x.metaGross!==null?'฿'+fmt(x.metaGross):
      x.metaPartial!==null?'฿'+fmt(x.metaPartial)+' (เฉพาะ '+x.metaCount+' แคม'+(x.metaMissing?' · ขาด '+x.metaMissing+' แคม':' · ยังยืนยันรวมไม่ได้')+')':
      '—'+(x.metaMissing?' (ยังไม่มีข้อมูล '+x.metaMissing+' แคม)':''))+
-    more+'\nใช้เงิน '+spending(dayRows.filter(c=>x.links.includes(c.key)))+margin;
+    more+'\nใช้เงิน '+spending(dayRows.filter(c=>reportLinks(x).includes(c.key)))+margin;
    if(out.length+line.length>3450){parts.push(out);out='Meta Ads รายสินค้า (ต่อ)';}out+=line;
   }
   if(!key&&r.unmapped.count)out+='\n\nแคมเปญมีค่าแอดที่ยังไม่ได้จับคู่ '+r.unmapped.count+' รายการ · ฿'+fmt(r.unmapped.spend);

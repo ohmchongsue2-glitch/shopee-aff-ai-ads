@@ -23,7 +23,7 @@ function renderCampaigns(){
  for(const title of ['แคมเปญ','บัญชี / รหัส','ค่าแอด','มูลค่าซื้อ Meta','ROAS Meta','ผูกสินค้า'])head.append(el('th',title));
  table.append(head);
  for(const x of hits.slice(0,35)){const row=el('tr');row.append(el('td',x.name),el('td',x.key),el('td',money(x.spend)),el('td',x.metaGross===null?'— ยังไม่มีข้อมูล':money(x.metaGross)),el('td',ratio(x.metaRoas)));
-  const cell=el('td'),b=el('button',x.mapped?'ผูกแล้ว':'เพิ่ม','secondary');b.type='button';b.disabled=x.mapped;
+  const cell=el('td'),b=el('button',x.matchSource==='name'?'จับจากชื่อ':x.mapped?'ผูกแล้ว':'เพิ่ม','secondary');b.type='button';b.disabled=x.mapped;
   b.addEventListener('click',()=>{const field=pf.elements.links;field.value=[...new Set([...field.value.split(/\s+/).filter(Boolean),x.key])].join('\n');status('เพิ่ม '+x.key+' ในรายการแล้ว กดบันทึกสินค้าเพื่อยืนยัน');});cell.append(b);row.append(cell);table.append(row);}
  area.append(table);if(hits.length>35)area.append(el('p','แสดง 35 จาก '+hits.length+' รายการ ลองพิมพ์ชื่อหรือรหัสเพื่อกรอง'));
 }
@@ -42,7 +42,7 @@ function render(){
  if(!model.rows.length){const tr=el('tr'),td=el('td','ยังไม่มีสินค้า เริ่มที่ช่องตั้งสินค้าด้านล่าง');td.colSpan=8;tr.append(td);rows.append(tr);}
  for(const r of model.rows){
   const tr=el('tr'),td=el('td');const edit=el('button',r.name,'secondary');edit.type='button';edit.addEventListener('click',()=>{fillProduct(r);$('salesSku').value=r.sku;fillSales();pf.scrollIntoView({block:'center'});});
-  td.append(edit);if(r.seen!==r.links.length||!r.links.length)td.append(el('div',r.links.length?'พบ '+r.seen+'/'+r.links.length+' แคมเปญ':'ยังไม่ผูกแคมเปญ','sub'));
+  td.append(edit);const keys=r.effectiveLinks??r.links;if(r.autoLinks?.length)td.append(el('div','จับจากชื่อ '+r.autoLinks.length+' แคม','sub'));if(r.seen!==keys.length||!keys.length)td.append(el('div',keys.length?'พบ '+r.seen+'/'+keys.length+' แคมเปญ':'ยังไม่ผูกแคมเปญ','sub'));
   tr.append(td,el('td',money(r.ads)+(r.ads===null&&r.partialSpend!==null?' (บางส่วน '+money(r.partialSpend)+')':'')),el('td',money(r.gross)),el('td',r.orders??'—'),el('td',money(r.cost)),el('td',ratio(r.roas)),el('td',ratio(r.be)),el('td',money(r.profit),r.profit===null?'':r.profit<0?'neg':'pos'));rows.append(tr);
  }
  renderCampaigns();
