@@ -1,6 +1,7 @@
 'use strict';
 const {randomBytes,createHash}=require('node:crypto');
 const fs=require('node:fs'),path=require('node:path');
+const {purchaseCost}=require('./product-hub');
 const labels=['BU1-4','BU1-5','BU1-7'];
 const idOK=x=>typeof x==='string'&&/^\d{6,25}$/.test(x);
 const date=(ms,d=0)=>new Date(ms+7*3600000+d*86400000).toISOString().slice(0,10);
@@ -146,6 +147,9 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
  const count=n=>n==null?'—':n.toLocaleString('th-TH');
  const ratio=n=>n==null?'—':n.toFixed(2)+'×';
  const chatCount=x=>x.actions?.['onsite_conversion.messaging_conversation_started_7d']??null;
+ const campaignOrderCost=x=>{const p=purchaseCost([x]);return 'ออเดอร์ Meta '+count(p.count)+' · ค่าแอด/ออเดอร์ '+unit(p.cpa);};
+ const summaryOrderCost=s=>{const p=purchaseCost(s.rows);return 'รวมในรายการ: '+count(p.count)+' ออเดอร์ Meta · ค่าแอด/ออเดอร์ '+unit(p.cpa)+
+   (p.missing||s.bad.length||s.truncated?' (เฉพาะแคมที่มีข้อมูล)':'');};
  const nPage=8,life=15*60000;
  const candidateLabel='เจอจากชื่อแคม · ยังไม่รวมในยอดสรุปสินค้า';
  function pageCampaigns(){
@@ -153,8 +157,8 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
    const hint=s.bad.length?'\nอ่านไม่สำเร็จ: '+s.bad.join(', '):'';
    return say('📊 แคมเปญ '+s.label+' · '+s.day+' (เวลาไทย)'+(s.onlyOn?'\nเฉพาะแคมที่เปิดอยู่ตอนนี้ · รวมตัวที่ยังไม่มีข้อมูลการใช้เงิน':'')+'\nเรียงตามค่าแอด · '+(start+1)+'–'+end+' จาก '+s.rows.length+
      (s.truncated?' (แสดงจากรายงานสูงสุด 500 แคม)':'')+hint+
-     (s.candidates?'\n'+candidateLabel+': '+s.candidates+' แคม':'')+'\n\n'+
-     s.rows.slice(start,end).map((x,i)=>(start+i+1)+'. '+safeName(x.name)+' ['+x.account+']'+(x.keywordOnly?' · ยังไม่จับคู่':'')+'\nแอด '+unit(x.spend)+' · ซื้อ Meta '+unit(x.metaGross)+' · เริ่มแชท '+count(chatCount(x))+' · ROAS '+ratio(x.metaRoas)).join('\n\n')+
+     (s.candidates?'\n'+candidateLabel+': '+s.candidates+' แคม':'')+'\n'+summaryOrderCost(s)+'\n\n'+
+     s.rows.slice(start,end).map((x,i)=>(start+i+1)+'. '+safeName(x.name)+' ['+x.account+']'+(x.keywordOnly?' · ยังไม่จับคู่':'')+'\nแอด '+unit(x.spend)+' · ซื้อ Meta '+unit(x.metaGross)+' · เริ่มแชท '+count(chatCount(x))+' · ROAS '+ratio(x.metaRoas)+'\n'+campaignOrderCost(x)).join('\n\n')+
      '\n\nพิมพ์เลขเพื่อดูรายละเอียด'+(end<s.rows.length?' · ถัดไป':'')+(start?' · ก่อนหน้า':'')+'\n— = ไม่มีข้อมูล ไม่ใช่ 0 · ยอด Meta ไม่ใช่ยอดรับเงินจริง');
  }
  async function sendAllProductCampaigns(s){
@@ -165,13 +169,13 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
    let entries=[],len=0;
    for(const [i,x] of s.rows.entries()){
      const row=(i+1)+'. '+safeName(x.name)+' ['+x.account+']'+(x.keywordOnly?' * ยังไม่จับคู่':'')+
-       '\nแอด '+unit(x.spend)+' · ซื้อ '+unit(x.metaGross)+' · แชท '+count(chatCount(x))+' · ROAS '+ratio(x.metaRoas);
+       '\nแอด '+unit(x.spend)+' · ซื้อ '+unit(x.metaGross)+' · แชท '+count(chatCount(x))+' · ROAS '+ratio(x.metaRoas)+'\n'+campaignOrderCost(x);
      if(entries.length&&len+row.length+2>3150){blocks.push(entries);entries=[];len=0;}
      entries.push(row);len+=row.length+2;
    }
    if(entries.length)blocks.push(entries);
    for(const [i,part] of blocks.entries()){
-     const header=title+(blocks.length>1?' · ส่วน '+(i+1)+'/'+blocks.length:'')+(i===0?caveats:'');
+     const header=title+(blocks.length>1?' · ส่วน '+(i+1)+'/'+blocks.length:'')+(i===0?caveats+'\n'+summaryOrderCost(s):'');
      await say(header+'\n\n'+part.join('\n\n')+'\n\nพิมพ์เลขเพื่อดูรายละเอียด · — คือไม่มีข้อมูล ไม่ใช่ 0 · ยอดซื้อเป็นยอดที่ Meta นับ');
    }
  }
@@ -189,7 +193,7 @@ function createCommands({graph, send, owner, ids, hub=null, pinGuide=null, now=D
      if(!x){await say('เลือกเลข 1–'+listing.rows.length+' จากรายการล่าสุด');return true;}
      const chats=chatCount(x),cp=chats>0&&x.spend!==null?x.spend/chats:null;
      await say(n+'. '+safeName(x.name)+'\n'+x.account+' · แคมเปญ ID '+x.key.split(':')[1]+' · '+listing.day+(x.keywordOnly?'\n'+candidateLabel:'')+
-       '\nค่าแอด '+unit(x.spend)+'\nมูลค่าซื้อที่ Meta นับ '+unit(x.metaGross)+'\nเริ่มสนทนา '+count(chats)+' แชท · '+unit(cp)+'/แชท\nROAS '+ratio(x.metaRoas)+
+       '\nค่าแอด '+unit(x.spend)+'\nมูลค่าซื้อที่ Meta นับ '+unit(x.metaGross)+'\nเริ่มสนทนา '+count(chats)+' แชท · '+unit(cp)+'/แชท\n'+campaignOrderCost(x)+'\nROAS '+ratio(x.metaRoas)+
        '\n\n— = ไม่มีข้อมูล ไม่ใช่ 0 · ไม่ใช่ยอดรับเงินจริง');
      return true;
    }

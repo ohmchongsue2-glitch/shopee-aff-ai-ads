@@ -1,6 +1,9 @@
 'use strict';
 const assert=require('node:assert/strict'), fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {createHub,calc}=require('./product-hub');
+const {createHub,calc,purchaseCost}=require('./product-hub');
+assert.deepEqual(purchaseCost([{spend:10000,actions:{omni_purchase:1,purchase:1}},{spend:9000,actions:{omni_purchase:3,purchase:3}},{spend:15000,actions:{}}]),{count:4,spend:19000,missing:1,cpa:4750});
+assert.equal(purchaseCost([{spend:4000,actions:{purchase:0}}]).cpa,null);
+assert.equal(purchaseCost([{spend:null,actions:{}}]).count,null);
 const {createCommands}=require('./telegram-campaigns');
 (async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hub-'));

@@ -34,6 +34,17 @@ function observedActions(rows,type,unavailable){
  return {count:known.length?known.reduce((n,x)=>n+x.actions[type],0):null,
   spend:known.reduce((n,x)=>n+x.spend,0),missing:rows.length-known.length+unavailable};
 }
+// Keep the spend and purchase denominator on the same set of campaigns.
+function purchaseCost(rows){
+ const relevant=rows.filter(x=>x.spend!==null||Object.keys(x.actions??{}).length);
+ const matches=(x,k)=>Number.isSafeInteger(x.actions?.[k])&&x.actions[k]>=0&&Number.isSafeInteger(x.spend)&&x.spend>=0;
+ const type=metaTypes.find(k=>relevant.length&&relevant.every(x=>matches(x,k)))??
+  metaTypes.find(k=>relevant.some(x=>matches(x,k)));
+ const known=type?relevant.filter(x=>matches(x,type)):[];
+ const count=known.length?known.reduce((n,x)=>n+x.actions[type],0):null;
+ const spend=known.reduce((n,x)=>n+x.spend,0);
+ return {count,spend,missing:relevant.length-known.length,cpa:count>0?Math.round(spend/count):null};
+}
 function metaValues(input){
  const out={};
  if(!Array.isArray(input))return out;
@@ -311,6 +322,7 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
    const chats=x.chats, orders=x.metaOrders;
    const coverage=m=>m.count===null?'':m.missing?' (บางแคม · ขาด '+m.missing+' แคม)':'';
    const chatCost=chats.count>0?'฿'+fmt(Math.round(chats.spend/chats.count))+(chats.missing?' (เฉพาะแคมที่มีข้อมูล)':''):'—';
+   const orderCost=orders.count>0?'฿'+fmt(Math.round(orders.spend/orders.count))+(orders.missing||r.accounts.some(a=>!a.ok)?' (เฉพาะแคมที่มีข้อมูล)':''):'—';
    const close=x.closeRate;
    const closeText=close.chats>0&&close.orders<=close.chats?
     (100*close.orders/close.chats).toFixed(1)+'% ('+close.orders+' ออเดอร์ / '+close.chats+' แชท'+(close.missing?' · เฉพาะแคมที่มีทั้งสองตัวเลข':'')+')':
@@ -318,6 +330,7 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
    const more='\nเริ่มสนทนา '+(chats.count===null?'—':chats.count+' แชท')+coverage(chats)+
     '\nต้นทุนต่อการเริ่มสนทนา '+chatCost+
     '\nออเดอร์ที่ Meta นับ '+(orders.count===null?'—':orders.count+' ออเดอร์')+coverage(orders)+
+    '\nค่าแอดต่อออเดอร์ Meta '+orderCost+
     '\nอัตราปิดการขายโดยประมาณ '+closeText;
    const line=!reportLinks(x).length?name+'\nยังไม่ได้จับคู่แคมเปญ':name+
     '\nแอด '+(x.ads===null?'—':'฿'+fmt(x.ads))+' · '+pctLabel(spendPct)+(x.autoLinks?.length?'\nรวมแคมที่จับจากชื่อ '+x.autoLinks.length+' แคม':'')+
@@ -440,4 +453,4 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
  }
  return{mount,telegram,authorize,report,product,sale,tick,importDaily,previewTest,sendTest};
 }
-module.exports={createHub,calc,hourlyAdvice};
+module.exports={createHub,calc,hourlyAdvice,purchaseCost};
