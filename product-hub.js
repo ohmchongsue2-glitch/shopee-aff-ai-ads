@@ -113,121 +113,110 @@ async function hourlyAdvice(r,live,advise){
  return {text:(via==='AI'?'🧭 AI แนะนำรอบนี้':'🧭 สรุปตามเกณฑ์ (AI ไม่พร้อม)')+
    '\n'+selected.map(x=>'• '+x.name+': '+x.action+' ('+x.why+')').join('\n'),via};
 }
-// Only from recorded paid sales, never from attributed Meta purchase value.
-function profitDigest(r,hour){
- const all=r.rows??[];
- const rows=all.filter(x=>x.input&&Number.isSafeInteger(x.profit)&&Number.isSafeInteger(x.gross));
- if(!rows.length)return '💰 กำไรตามยอดชำระ: ยอดขายหรือต้นทุนยังไม่ครบ';
- const partial=all.some(x=>!rows.includes(x)&&(x.input||x.ads>0||x.partialSpend>0))||r.accounts.some(x=>!x.ok)||r.unmapped?.spend>0;
- const total=(xs,k)=>xs.reduce((n,x)=>n+x[k],0);
- const gross=total(rows,'gross'),profit=total(rows,'profit');
- const money=n=>(n<0?'−':n>0?'+':'')+'฿'+fmt(Math.abs(n));
- const per=(p,g)=>g>0?(100*p/g).toFixed(1)+'%':null;
- const margin=per(profit,gross);
- const prior=previousSlot(hour);
- const saved=(r.history??[]).find(x=>normalizeSlot(x.hour)===prior&&x.metric==='meta-v1');
- const before=rows.map(x=>saved?.rows.find(y=>x.sku===y.sku&&x.mapping===y.mapping&&Number.isSafeInteger(y.gross)&&Number.isSafeInteger(y.profit)));
- let change='ยังเทียบรอบก่อนไม่ได้';
- if(saved?.adSnapshot?.complete!==false&&r.accounts.every(a=>a.ok)&&before.every(Boolean)&&saved.rows.filter(y=>Number.isSafeInteger(y.gross)&&Number.isSafeInteger(y.profit)).length===rows.length){
-  const old=total(before,'profit'),diff=profit-old,oldMargin=per(old,total(before,'gross'));
-  const ratio=old>0&&profit>=0?' ('+(diff>0?'+':'')+(100*diff/old).toFixed(1)+'%)':'';
-  const points=margin!==null&&oldMargin!==null?Number(margin.slice(0,-1))-Number(oldMargin.slice(0,-1)):null;
-  change='รอบก่อน '+money(old)+' · '+(diff>0?'เพิ่ม ':diff<0?'ลด ':'คงเดิม ')+money(diff)+ratio+
-   (points===null?'':' · มาร์จิ้น '+(points>0?'+':'')+points.toFixed(1)+' จุดเปอร์เซ็นต์');
- }
- return '💰 '+(profit<0?'ขาดทุน ':'กำไร ')+money(profit)+(margin===null?'':' ('+margin+' ของยอดขาย)')+
-  (partial?' · เฉพาะสินค้าที่มีข้อมูล':'')+' ก่อนค่าใช้จ่ายประจำ\n'+change;
-}
 // Keep the count and the spend denominator on the same campaign cohort.
 function hourSnapshot(r){
  const rows=r.campaigns.filter(x=>x.spend>0).map(({key,spend,actions})=>({key,spend,actions}));
  return {complete:r.accounts.every(a=>a.ok),spend:r.spendTotal??rows.reduce((n,x)=>n+x.spend,0),
   rows,size:r.spentRows.length};
 }
-function metricText(title,costLabel,count,spend,partial){
- if(count===null)return title+' — · '+costLabel+' —';
- return title+' '+count+' · '+costLabel+' '+(count>0?'฿'+fmt(Math.round(spend/count)):'—')+(partial?' (เฉพาะแคมที่เทียบได้)':'');
-}
-function hourlyPerformance(r,hour){
- const cur=hourSnapshot(r);
- const chat=observedActions(cur.rows,conversationType,0),buy=purchaseCost(cur.rows);
- const known=(m)=>!cur.complete||cur.rows.length<cur.size||m.missing>0;
- const lastFull=(r.history??[]).filter(x=>x.hour.startsWith(r.date)&&x.adSnapshot?.complete&&Number.isSafeInteger(x.adSnapshot.spend)).at(-1);
- const lastLine=!cur.complete&&lastFull?'\nล่าสุดที่อ่านครบ '+lastFull.hour.slice(11,16)+' น. · ค่าแอด ฿'+fmt(lastFull.adSnapshot.spend):'';
- const today='สะสมวันนี้ · ค่าแอด '+(cur.complete?'฿'+fmt(cur.spend):cur.spend>0?'฿'+fmt(cur.spend)+' (บางบัญชี)':'— (ยังอ่านไม่ครบ)')+lastLine+
-  '\n'+metricText('แชท','ต้นทุนแชท',chat.count,chat.spend,known(chat))+
-  '\n'+metricText('ซื้อ Meta','ต้นทุนซื้อ',buy.count,buy.spend,known(buy));
- const previous=previousSlot(hour);
- const prev=(r.history??[]).find(x=>normalizeSlot(x.hour)===previous)?.adSnapshot;
- if(previous.slice(0,10)!==r.date||!prev?.complete)return today+'\n\nรอบนี้: ยังไม่มีข้อมูลรอบก่อนให้เทียบ';
- const prior=new Map(prev.rows.map(x=>[x.key,x]));
- function paired(type){
-  const pair=cur.rows.flatMap(x=>{
-   const p=prior.get(x.key),n=type?x.actions?.[type]:null,k=type?p?.actions?.[type]:null;
-   if(!p||!Number.isSafeInteger(n)||!Number.isSafeInteger(k)||n<k||x.spend<p.spend)return [];
-   return [{spend:x.spend-p.spend,count:n-k}];
-  });
-  return {count:pair.length?pair.reduce((n,x)=>n+x.count,0):null,
-   spend:pair.reduce((n,x)=>n+x.spend,0),
-   partial:!cur.complete||!prev.complete||pair.length<Math.max(cur.size,prev.size)};
- }
- const dc=paired(conversationType),db=paired(buy.type);
- const spend=cur.complete&&prev.complete&&cur.spend>=prev.spend?'+'+'฿'+fmt(cur.spend-prev.spend):'—';
- return 'รอบนี้เทียบ '+previous.slice(11)+' · ค่าแอด '+spend+
-  '\n'+metricText('แชทเพิ่ม','ต้นทุนแชท',dc.count,dc.spend,dc.partial)+
-  '\n'+metricText('ซื้อ Meta เพิ่ม','ต้นทุนซื้อ',db.count,db.spend,db.partial)+'\n\n'+today;
+function compactName(value,n=22){
+ const chars=Array.from(clean(value).replace(/[|\/]+/g,' ').replace(/\s+/g,' ').trim());
+ return chars.length>n?chars.slice(0,n-6).join('')+'…'+chars.slice(-5).join(''):chars.join('');
 }
 function hourlyDigest(r,live,already=[],base='',hour=slot(local(Date.parse(r.at)))){
- const sent=new Set(already), status=new Map(live.map(x=>[x.label,x.enabled]));
- const failed=r.accounts.filter(x=>!x.ok||!status.get(x.label)).map(x=>x.label);
- const full=r.accounts.every(a=>a.ok);
- const header='📊 Meta Ads '+r.date+' · '+local(Date.parse(r.at)).slice(11,16)+' น. ไทย';
- const parts=[];
- let text=header,keys=[];
- function append(line,ids=[],section='รายสินค้า'){
-  if(text.length+line.length+2>3850){
-   parts.push({text,keys});text=header+' · '+section+' (ต่อ)';keys=[];
-  }
-  text+='\n\n'+line;keys.push(...ids);
- }
- append('1️⃣ รายสินค้า · สะสมวันนี้ ทุกสถานะที่จับคู่ได้\n— = ไม่มีข้อมูลหรือคำนวณไม่ได้ · ต้นทุนต่อผลใช้เฉพาะแคมที่รายงานผล\nกำไรจากยอดจ่ายจริงที่บันทึกและต้นทุนครบ ก่อนค่าใช้จ่ายประจำ'+
-  (failed.length?'\nข้อมูลไม่ครบ: '+failed.join(', '):''));
- for(const x of r.rows??[]){
-  const spend=x.ads==null?(x.partialSpend>0?'฿'+fmt(x.partialSpend)+' (บางส่วน)':'—'):'฿'+fmt(x.ads);
-  const metric=(label,cost,m)=>metricText(label,cost,m?.count??null,m?.spend,x.ads==null||m?.missing>0);
-  const profit=x.input&&Number.isSafeInteger(x.profit)&&Number.isSafeInteger(x.gross)?
-   'จ่ายจริง ฿'+fmt(x.gross)+' · '+(x.profit<0?'ขาดทุน':'กำไร')+' ฿'+fmt(Math.abs(x.profit)):'กำไร —';
-  append('• '+(x.name||x.sku)+' · แอด '+spend+'\n'+metric('แชท','ต้นทุนแชท',x.chats)+'\n'+
-   metric('ซื้อ Meta','ต้นทุนซื้อ',x.metaOrders)+'\n'+profit);
- }
- if(r.unmapped?.count)append('ยังไม่จับคู่ '+r.unmapped.count+' แคม · ฿'+fmt(r.unmapped.spend)+(full?'':' (บางบัญชี)'));
- const coverage=full?'ใช้เงิน '+r.spentRows.length+' แคม':r.spentRows.length?'พบ '+r.spentRows.length+' แคมที่ใช้เงินในบัญชีที่อ่านได้':'ยังสรุปจำนวนแคมที่ใช้เงินไม่ได้';
- append('ภาพรวมที่อ่านได้ รวมแคมที่ยังไม่จับคู่ · '+coverage+'\n'+hourlyPerformance(r,hour)+'\n'+profitDigest(r,hour));
- const alerts=[];
- let ongoing=0,missing=0;
- for(const x of r.campaigns){
-  if(x.spend<5000||!status.get(x.account)?.has(x.key.split(':')[1]))continue;
+ const sent=new Set(already),status=new Map(live.map(x=>[x.label,x.enabled]));
+ const cur=hourSnapshot(r),full=cur.complete;
+ const failed=r.accounts.filter(a=>!a.ok||!status.get(a.label)).map(a=>a.label);
+ const pool=r.campaigns.filter(x=>x.spend>0&&status.get(x.account)?.has(x.key.split(':')[1]));
+ const rows=pool.map(x=>{
   const chats=x.actions?.[conversationType];
   const values=metaTypes.map(k=>x.actions?.[k]).filter(Number.isSafeInteger);
-  // A narrower event can be zero while a broader purchase event is positive.
   const buy=values[0]===0&&values.some(n=>n>0)?null:purchaseCost([x]).count;
   const hits=[];
-  if(chats===0)hits.push(['zero-chat','0 แชท']);
-  if(x.spend>=10000&&buy===0)hits.push(['zero-buy','0 ซื้อ Meta']);
-  if(buy>0&&x.spend>10000*buy)hits.push(['high-buy','CPA Meta '+(Math.round(x.spend/buy)===10000?'> ฿100':'฿'+fmt(Math.round(x.spend/buy)))+' ('+buy+' ซื้อ)']);
-  if(chats==null||(x.spend>=10000&&buy===null))missing++;
-  const fresh=hits.filter(([kind])=>!sent.has(x.key+':'+kind));
-  if(!fresh.length){if(hits.length)ongoing++;continue;}
-  alerts.push({line:'• '+clean(x.name,62)+' · '+x.account+' · …'+x.key.slice(-9)+'\n  ฿'+fmt(x.spend)+' · '+fresh.map(a=>a[1]).join(' / '),
-   ids:fresh.map(([kind])=>x.key+':'+kind)});
+  if(x.spend>=5000&&chats===0)hits.push('zero-chat');
+  if(x.spend>=10000&&buy===0)hits.push('zero-buy');
+  if(buy>0&&x.spend>10000*buy)hits.push('high-buy');
+  return {...x,chats,buy,hits,fresh:hits.map(k=>x.key+':'+k).filter(k=>!sent.has(k))};
+ });
+ const lines=['Meta Ads · '+r.date+' '+hour.slice(11)+' น. ไทย · แคมเปิด'],keys=[];
+ const high=rows.filter(x=>x.hits.includes('high-buy')).sort((a,b)=>Number(!!b.fresh.length)-Number(!!a.fresh.length)||b.spend/b.buy-a.spend/a.buy);
+ const cheap=rows.filter(x=>x.buy>0&&x.spend<=8000*x.buy).sort((a,b)=>a.spend/a.buy-b.spend/b.buy);
+ const chat=rows.filter(x=>x.chats>0).sort((a,b)=>a.spend/a.chats-b.spend/b.chats);
+ const bestChats=chat.slice(0,2);
+ const ranked=new Set([...high.slice(0,5),...cheap.slice(0,3)]);
+ const extraHigh=high.slice(5).filter(x=>!bestChats.includes(x)).length;
+ const zero=rows.filter(x=>x.hits.length&&!x.hits.includes('high-buy')&&!ranked.has(x)&&!bestChats.includes(x))
+  .sort((a,b)=>Number(!!b.fresh.length)-Number(!!a.fresh.length)||b.spend-a.spend);
+ const suffix=new Map();
+ for(const x of rows){
+  const k=x.account+'…'+x.key.slice(-6);
+  suffix.set(k,(suffix.get(k)||0)+1);
  }
- append('2️⃣ แคมเปิดอยู่ · แจ้งเท่านั้น · สะสมวันนี้\n'+(alerts.length?'🚨 เข้าเกณฑ์ใหม่ '+alerts.length+' แคม':'ไม่พบรายการใหม่จากข้อมูลที่อ่านได้')+
-  (ongoing?' · ยังเข้าเกณฑ์เดิม '+ongoing+' แคม':'')+
-  (missing?'\nข้อมูลแชทหรือซื้อไม่ครบ '+missing+' แคม · ข้อมูลที่ขาดไม่นับเป็น 0':'')+
-  (failed.length?'\nตรวจไม่ครบ: '+failed.join(', '):''),[],'เตือนแคม');
- for(const a of alerts)append(a.line,a.ids,'เตือนแคม');
- if(base)append(base,[],'รายละเอียด');
- parts.push({text,keys});return parts;
+ let shown=0;
+ function group(title,items,limit,kind,more=Math.max(0,items.length-limit)){
+  if(!items.length)return;
+  const selected=items.slice(0,limit);
+  lines.push(title+(more?' · อีก '+more+' แคม':''));
+  for(const x of selected){
+   const tag=x.account+'…'+x.key.slice(-6);
+   const label=compactName(x.name)+' '+(suffix.get(tag)>1?x.key:tag);
+   const cost=kind==='chat'?x.spend/x.chats:kind==='buy'?x.spend/x.buy:0;
+   const info=kind==='zero'?[]:[(kind==='buy'&&cost>10000&&Math.round(cost)===10000?'>฿100':'฿'+fmt(Math.round(cost)))+' · '+(kind==='chat'?x.chats+' แชท':x.buy+' ซื้อ')];
+   if(kind==='buy'&&bestChats.includes(x))info.push('💬 ฿'+fmt(Math.round(x.spend/x.chats))+' · '+x.chats+' แชท');
+   if(kind==='chat'&&x.hits.includes('high-buy'))info.push('🔴 '+(Math.round(x.spend/x.buy)===10000?'>฿100':'฿'+fmt(Math.round(x.spend/x.buy)))+' · '+x.buy+' ซื้อ');
+   if(x.hits.includes('zero-chat'))info.push('0 แชท');
+   if(x.hits.includes('zero-buy'))info.push('0 ซื้อ Meta');
+   if(x.hits.some(k=>k.startsWith('zero')))info.push('ใช้ ฿'+fmt(x.spend));
+   keys.push(...x.fresh);shown++;
+   lines.push((x.fresh.length?'🚨 ':'')+label+' · '+info.join(' · '));
+  }
+ }
+ group('🔴 ซื้อ Meta เกิน ฿100',high,5,'buy',extraHigh);
+ group('🟢 ซื้อ Meta ไม่เกิน ฿80',cheap,3,'buy');
+ const separate=bestChats.filter(x=>!ranked.has(x));
+ if(separate.length)group('💬 แชทถูกสุด',separate,2,'chat',Math.max(0,chat.length-2));
+ else if(bestChats.length)lines.push('💬 แชทถูกสุดอยู่ด้านบน'+(chat.length>2?' · อีก '+(chat.length-2)+' แคม':''));
+ group('⚠️ ถึงเกณฑ์ 0 แชทหรือ 0 ซื้อ',zero,5,'zero');
+ const missing=rows.filter(x=>x.chats==null||x.buy==null).length;
+ if(!shown)lines.push('ไม่มีรายการเด่นจากข้อมูลที่อ่านได้');
+ if(missing)lines.push('ข้อมูลแชทหรือซื้อไม่ครบ '+missing+' แคม');
+ if(failed.length)lines.push('อ่านไม่ครบ '+failed.join(', '));
+ const prevHour=previousSlot(hour);
+ const prev=(r.history??[]).find(x=>normalizeSlot(x.hour)===prevHour&&x.hour.startsWith(r.date))?.adSnapshot;
+ const total=full?'฿'+fmt(cur.spend):cur.spend>0?'฿'+fmt(cur.spend)+' บางบัญชี':'— (ยังอ่านไม่ครบ)';
+ let change='—';
+ if(full&&prev?.complete&&Number.isSafeInteger(prev.spend)){
+  const d=cur.spend-prev.spend,sign=d>0?'+':d<0?'−':'';
+  change=sign+'฿'+fmt(Math.abs(d))+(prev.spend>0?' ('+sign+(100*Math.abs(d)/prev.spend).toFixed(1)+'%)':'');
+ }
+ lines.push('','สะสมวันนี้ · ค่าแอด '+total+' · เทียบ '+prevHour.slice(11)+' '+change);
+ if(!full){
+  const last=(r.history??[]).findLast(x=>x.hour.startsWith(r.date)&&x.adSnapshot?.complete&&Number.isSafeInteger(x.adSnapshot.spend));
+  if(last)lines.push('ล่าสุดที่อ่านครบ '+last.hour.slice(11)+' น. · ค่าแอด ฿'+fmt(last.adSnapshot.spend));
+ }
+ const metric=(title,m,partial)=>title+' '+(m?.count==null?'—':m.count+(m.count>0?' เฉลี่ย ฿'+fmt(Math.round(m.spend/m.count)):'')+(partial||m.missing?' บางส่วน':''));
+ lines.push(metric('แชท',observedActions(cur.rows,conversationType,0),!full)+' · '+metric('ซื้อ Meta',purchaseCost(cur.rows),!full));
+ const products=(r.rows??[]).filter(x=>x.ads>0||x.partialSpend>0||x.chats?.count>0||x.metaOrders?.count>0||x.gross>0||x.metaGross>0||x.metaPartial>0)
+  .sort((a,b)=>(b.ads??b.partialSpend??0)-(a.ads??a.partialSpend??0));
+ const recorded=products.filter(x=>x.input&&Number.isSafeInteger(x.gross));
+ const paid=recorded.filter(x=>Number.isSafeInteger(x.profit)&&Number.isSafeInteger(x.ads));
+ const sum=k=>paid.reduce((n,x)=>n+x[k],0);
+ if(paid.length){
+  const profit=sum('profit');
+  lines.push('ชำระจริง ฿'+fmt(sum('gross'))+' · '+(profit<0?'ขาดทุน':'กำไร')+' ฿'+fmt(Math.abs(profit))+
+   (paid.length<products.length||r.unmapped?.count||!full?' เฉพาะ '+paid.length+' สินค้าที่ครบ':''));
+ }else if(recorded.length)lines.push('ชำระจริงที่บันทึก ฿'+fmt(recorded.reduce((n,x)=>n+x.gross,0))+' · กำไร —');
+ else lines.push('ชำระจริงและกำไร —');
+ if(r.unmapped)lines.push('ไม่จับคู่ '+(!full&&!r.unmapped.count?'—':r.unmapped.count+' แคม · ฿'+fmt(r.unmapped.spend)+(full?'':' บางบัญชี')));
+ if(products.length)lines.push('','สินค้า · ค่าแอด · แชท · ซื้อ Meta');
+ for(const [i,x] of products.entries()){
+  const amount=x.ads!=null?'฿'+fmt(x.ads):x.partialSpend>0?'฿'+fmt(x.partialSpend)+' บางส่วน':'—';
+  const count=m=>m?.count==null?'—':m.count+(m.missing||x.ads==null?' บางส่วน':'');
+  const row=[compactName(x.name||x.sku,18),amount,count(x.chats),count(x.metaOrders)].join(' · ');
+  if(lines.join('\n').length+row.length>3750){lines.push('อีก '+(products.length-i)+' สินค้า');break;}
+  lines.push(row);
+ }
+ return [{text:lines.join('\n'),keys}];
 }
 function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=console.log,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
  const file=path.join(dir,'product-hub-v1.json'), base=()=>new URL(env.APP_ORIGIN||'https://shopee-aff-ai-ads-production.up.railway.app').origin+'/roas.html';
@@ -516,7 +505,7 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
      x.campaignAlerts={date:r.date,keys:[...new Set([...old,...m.keys])]};
     });
    }
-   logger('PRODUCT_HUB HOURLY_DELIVERED COMPACT products-v2 '+h+' parts='+list.length+' insights='+r.accounts.filter(a=>a.ok).length+' active='+live.filter(a=>a.enabled).length+' alerts='+list.flatMap(m=>m.keys).length);
+   logger('PRODUCT_HUB HOURLY_DELIVERED COMPACT compact-v3 '+h+' parts='+list.length+' insights='+r.accounts.filter(a=>a.ok).length+' active='+live.filter(a=>a.enabled).length+' alerts='+list.flatMap(m=>m.keys).length);
   }catch{retry=now()+120000;logger('PRODUCT_HUB HOURLY_TEMPORARY_ERROR');}finally{busy=false;}
  }
  async function telegram({m,send,owner}){

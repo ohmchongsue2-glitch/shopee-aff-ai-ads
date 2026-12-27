@@ -21,10 +21,10 @@ const shortReport={date:'2026-12-14',at:'2026-12-14T08:00:00Z',accounts:[{label:
  campaigns:shortRows,spentRows:shortRows,spendTotal:shortRows.reduce((n,x)=>n+x.spend,0)};
 const status=[{label:'BU1-4',enabled:new Set(shortRows.slice(0,6).map(x=>x.key.split(':')[1]))}];
 const first=hourlyDigest(shortReport,status,[],'https://example.test/roas.html');
-assert.deepEqual(first.flatMap(x=>x.keys),['BU1-4:100002:zero-chat','BU1-4:100005:high-buy']);
+assert.deepEqual(first.flatMap(x=>x.keys),['BU1-4:100005:high-buy','BU1-4:100002:zero-chat']);
 assert.match(first[0].text,/0 แชท/);
 assert.match(first[0].text,/ข้อมูลแชทหรือซื้อไม่ครบ/);
-assert.doesNotMatch(first[0].text,/100003|100004|100006/);
+assert.doesNotMatch(first[0].text,/100003|100007/);
 const boundary=[9999,10000,10001].map((spend,i)=>({...shortRows[i],spend,actions:{[chatType]:1,purchase:0}}));
 const atLimit=hourlyDigest({...shortReport,campaigns:boundary},status);
 assert.deepEqual(atLimit.flatMap(x=>x.keys),['BU1-4:100002:zero-buy','BU1-4:100003:zero-buy']);
@@ -35,39 +35,60 @@ assert.doesNotMatch(second[0].text,/🚨/);
 assert.ok(first.every(x=>x.text.length<=3900));
 const many=Array.from({length:150},(_,i)=>({...shortRows[1],key:'BU1-4:'+String(200000+i),name:'แคม '.repeat(35)}));
 const multi=hourlyDigest({...shortReport,campaigns:many,spentRows:many},[{label:'BU1-4',enabled:new Set(many.map(r=>r.key.split(':')[1]))}]);
-assert.equal(multi.flatMap(x=>x.keys).length,150);
+assert.equal(multi.length,1);
+assert.equal(multi[0].keys.length,5);
+assert.match(multi[0].text,/อีก 145 แคม/);
+assert.match(first[0].text,/🔴.*\n.*100005.*฿100[.]01.*2 ซื้อ\n🟢.*\n.*100006.*40\.00.*3 ซื้อ/);
+assert.doesNotMatch(first[0].text,/[|\/]/);
+assert.match(second[0].text,/100005[\s\S]*100002/);
+assert.equal(second[0].keys.length,0);
 assert.ok(multi.every(x=>x.text.length<=3900));
-const withProfit={...shortReport,rows:[{sku:'bird',mapping:'m',input:{},gross:100000,profit:10000}],
+const rankedRows=many.slice(0,6).map((x,i)=>({...x,spend:8000-i*100,actions:{purchase:1,[chatType]:1}}));
+const ranked=hourlyDigest({...shortReport,campaigns:rankedRows,spentRows:rankedRows},[{label:'BU1-4',enabled:new Set(rankedRows.map(x=>x.key.split(':')[1]))}])[0];
+assert.match(ranked.text,/🟢 ซื้อ Meta ไม่เกิน ฿80 · อีก 3 แคม/);
+assert.match(ranked.text,/💬 แชทถูกสุดอยู่ด้านบน · อีก 4 แคม/);
+assert.equal(ranked.text.match(/BU1-4…/g).length,3);
+assert.equal(ranked.text.match(/💬 ฿/g).length,2);
+assert.match(ranked.text,/200005.*75\.00.*\n.*200004.*76\.00.*\n.*200003.*77\.00/);
+const both={...shortRows[1],spend:10001,actions:{purchase:1,[chatType]:0}};
+const dual=hourlyDigest({...shortReport,campaigns:[both],spentRows:[both]},status)[0];
+assert.equal(dual.keys.length,2);
+assert.equal(dual.text.match(/BU1-4…/g).length,1);
+assert.match(dual.text,/100\.01 · 1 ซื้อ · 0 แชท/);
+const large=hourlyDigest({...shortReport,rows:Array.from({length:80},(_,i)=>({name:'ลอง | ทดสอบ / '+i,ads:12000,chats:{count:2},metaOrders:{count:3}}))},status);
+assert.equal(large.length,1);assert.ok(large[0].text.length<3900);assert.doesNotMatch(large[0].text,/[|\/]/);
+const withProfit={...shortReport,rows:[{sku:'bird',mapping:'m',ads:1000,input:{},gross:100000,profit:10000}],
  history:[{hour:'2026-12-14T14:30',metric:'meta-v1',rows:[{sku:'bird',mapping:'m',gross:80000,profit:8000}]}]};
 const line=hourlyDigest(withProfit,status)[0].text;
-assert.match(line,/กำไร \+฿100\.00 \(10\.0% ของยอดขาย\)/);
-assert.match(line,/เพิ่ม \+฿20\.00 \(\+25\.0%\)/);
+assert.match(line,/ชำระจริง ฿1,000\.00 · กำไร ฿100\.00/);
+const noCost=hourlyDigest({...withProfit,rows:[{...withProfit.rows[0],profit:null},{sku:'idle',ads:0}]},status)[0].text;
+assert.match(noCost,/ชำระจริงที่บันทึก ฿1,000[.]00 · กำไร —/);assert.doesNotMatch(noCost,/idle/);
 const loss=hourlyDigest({...withProfit,rows:[{...withProfit.rows[0],profit:-2000}]},status)[0].text;
-assert.match(loss,/ขาดทุน −฿20\.00 \(-2\.0% ของยอดขาย\)/);
-assert.match(loss,/ลด −฿100\.00/);
-assert.doesNotMatch(loss,/−฿100\.00 \(.*%\)/);
-assert.match(first[0].text,/ยอดขายหรือต้นทุนยังไม่ครบ/);
+assert.match(loss,/ขาดทุน ฿20\.00/);
+assert.match(first[0].text,/ชำระจริงและกำไร —/);
 const hourRows=[{...shortRows[4],spend:30000,actions:{[chatType]:10,omni_purchase:3}}];
 const hourData={...shortReport,campaigns:hourRows,spentRows:hourRows,spendTotal:30000,
  history:[{hour:'2026-12-14T14:30',adSnapshot:{complete:true,spend:20000,size:1,rows:[
   {key:hourRows[0].key,spend:20000,actions:{[chatType]:5,omni_purchase:2}}]}}]};
 const hr=hourlyDigest(hourData,status)[0].text;
-assert.match(hr,/รอบนี้เทียบ 14:30 · ค่าแอด \+฿100\.00/);
-assert.match(hr,/แชทเพิ่ม 5 · ต้นทุนแชท ฿20\.00/);
-assert.match(hr,/ซื้อ Meta เพิ่ม 1 · ต้นทุนซื้อ ฿100\.00/);
-assert.match(hr,/แชท 10 · ต้นทุนแชท ฿30\.00/);
+assert.match(hr,/เทียบ 14:30 \+฿100\.00 \(\+50\.0%\)/);
+assert.match(hr,/แชท 10 เฉลี่ย ฿30\.00 · ซื้อ Meta 3 เฉลี่ย ฿100\.00/);
+const zeroBase=hourlyDigest({...hourData,history:[{hour:'2026-12-14T14:30',adSnapshot:{complete:true,spend:0}}]},status)[0].text;
+assert.match(zeroBase,/เทียบ 14:30 \+฿300\.00\n/);
+const incompleteBase=hourlyDigest({...hourData,history:[{hour:'2026-12-14T14:30',adSnapshot:{complete:false,spend:10000}}]},status)[0].text;
+assert.match(incompleteBase,/เทียบ 14:30 —/);
 const missingRead=hourlyDigest({...hourData,accounts:[{label:'BU1-4',ok:false}]},status)[0].text;
-assert.match(missingRead,/เทียบ 14:30 · ค่าแอด —/);
-assert.match(missingRead,/ต้นทุนแชท ฿20\.00 \(เฉพาะแคมที่เทียบได้\)/);
+assert.match(missingRead,/เทียบ 14:30 —/);
+assert.match(missingRead,/แชท 10 เฉลี่ย ฿30\.00 บางส่วน/);
 const zeroFromOtherAccounts={...hourData,accounts:[{label:'BU1-4',ok:false},{label:'BU1-5',ok:true}],campaigns:[],spentRows:[],spendTotal:0};
 const partial=hourlyDigest(zeroFromOtherAccounts,status)[0].text;
 assert.match(partial,/สะสมวันนี้ · ค่าแอด — \(ยังอ่านไม่ครบ\)/);
 assert.match(partial,/ล่าสุดที่อ่านครบ 14:30 น. · ค่าแอด ฿200\.00/);
-assert.match(partial,/ยังสรุปจำนวนแคมที่ใช้เงินไม่ได้/);
+assert.match(partial,/อ่านไม่ครบ BU1-4/);
 assert.doesNotMatch(partial,/ค่าแอด ฿0\.00|ใช้เงิน 0 แคม/);
 const trueZero=hourlyDigest({...zeroFromOtherAccounts,accounts:[{label:'BU1-4',ok:true}]},status)[0].text;
 assert.match(trueZero,/สะสมวันนี้ · ค่าแอด ฿0\.00/);
-assert.match(trueZero,/ใช้เงิน 0 แคม/);
+assert.doesNotMatch(trueZero,/ยังอ่านไม่ครบ/);
 
 
 
@@ -130,9 +151,10 @@ assert.match(trueZero,/ใช้เงิน 0 แคม/);
    continue;
   }
   if(recovered){
-   assert.match(out[0],/นก · แอด ฿100\.00[\s\S]*แชท 0[\s\S]*ซื้อ Meta 0[\s\S]*กำไร ฿90\.00[\s\S]*🚨[\s\S]*0 แชท \/ 0 ซื้อ Meta/);
+   assert.match(out[0],/🚨.*444444.*0 แชท · 0 ซื้อ Meta[\s\S]*แชท 0 · ซื้อ Meta 0[\s\S]*กำไร ฿90\.00[\s\S]*นก · ฿100\.00 · 0 · 0/);
+   assert.ok(out[0].length<500);
    time+=1800000;await restart.tick();
-   assert.equal(out.length,2);assert.doesNotMatch(out[1],/🚨/);assert.match(out[1],/ยังเข้าเกณฑ์เดิม 1 แคม/);
+   assert.equal(out.length,2);assert.doesNotMatch(out[1],/🚨/);assert.match(out[1],/444444.*0 แชท · 0 ซื้อ Meta/);
   }else{
    assert.doesNotMatch(out[0],/🚨|แอด ฿0\.00|กำไร ฿/);
    assert.match(out[0],/ยังอ่านไม่ครบ/);
@@ -169,18 +191,18 @@ assert.match(trueZero,/ใช้เงิน 0 แคม/);
  assert.match(sent.at(-1).text,/สะสมวันนี้ · ค่าแอด ฿200\.00/);
  assert.doesNotMatch(sent.at(-1).text,/🚨/);
  spend='120.00'; value='270.00';clock=Date.parse('2026-12-14T10:00:15Z');await reopened.tick();
- assert.match(sent.at(-1).text,/รอบนี้เทียบ 16:30 · ค่าแอด \+฿40\.00/);
+ assert.match(sent.at(-1).text,/เทียบ 16:30 \+฿40\.00/);
  const after=sent.length;await reopened.tick();assert.equal(sent.length,after);
  clock=Date.parse('2026-12-14T10:20:15Z');await reopened.tick();assert.equal(sent.length,after);
  clock=Date.parse('2026-12-14T10:30:15Z');await reopened.tick();assert.equal(sent.length,after+1);
- assert.match(sent.at(-1).text,/รอบนี้เทียบ 17:00/);
+ assert.match(sent.at(-1).text,/เทียบ 17:00/);
  await reopened.tick();assert.equal(sent.length,after+1);
  
  const routes={};hub.mount({get:(p,f)=>routes[p]=f,post:(p,f)=>routes[p]=f});
  const reply={status(n){this.code=n;return this},json(v){this.body=v;}};
  await routes['/api/product-hub']({query:{date:'2026-12-14'}},reply);assert.equal(reply.body.rows[0].gross,50000);
  let fullTestSends=0;hub.authorize('554433',async(recipient,body)=>{
-  assert.equal(recipient,'554433');assert.match(body,/ทดสอบรายงานจริงนอกเวลา/);assert.match(body,/ใช้เงิน 2 แคม/);assert.doesNotMatch(body,/ต้นทุน ฿/);
+  assert.equal(recipient,'554433');assert.match(body,/ทดสอบรายงานจริงนอกเวลา/);assert.match(body,/สะสมวันนี้ · ค่าแอด ฿240[.]00/);assert.doesNotMatch(body,/ต้นทุน ฿/);
   fullTestSends++;return {message_id:1000};
  },()=>true);
  await routes['/api/product-hub/report-test']({},reply);assert.equal(reply.body.sent,true);
