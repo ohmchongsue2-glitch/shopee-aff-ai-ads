@@ -110,8 +110,33 @@ async function hourlyAdvice(r,live,advise){
  return {text:(via==='AI'?'🧭 AI แนะนำรอบนี้':'🧭 สรุปตามเกณฑ์ (AI ไม่พร้อม)')+
    '\n'+selected.map(x=>'• '+x.name+': '+x.action+' ('+x.why+')').join('\n'),via};
 }
+// Only from recorded paid sales, never from attributed Meta purchase value.
+function profitDigest(r,hour){
+ const all=r.rows??[];
+ const rows=all.filter(x=>x.input&&Number.isSafeInteger(x.profit)&&Number.isSafeInteger(x.gross));
+ if(!rows.length)return '💰 กำไรตามยอดชำระ: ยอดขายหรือต้นทุนยังไม่ครบ';
+ const partial=all.some(x=>!rows.includes(x)&&(x.input||x.ads>0||x.partialSpend>0))||r.accounts.some(x=>!x.ok)||r.unmapped?.spend>0;
+ const total=(xs,k)=>xs.reduce((n,x)=>n+x[k],0);
+ const gross=total(rows,'gross'),profit=total(rows,'profit');
+ const money=n=>(n<0?'−':n>0?'+':'')+'฿'+fmt(Math.abs(n));
+ const per=(p,g)=>g>0?(100*p/g).toFixed(1)+'%':null;
+ const margin=per(profit,gross);
+ const prior=new Date(Date.parse(hour+':00:00Z')-3600000).toISOString().slice(0,13);
+ const saved=(r.history??[]).find(x=>x.hour===prior&&x.metric==='meta-v1');
+ const before=rows.map(x=>saved?.rows.find(y=>x.sku===y.sku&&x.mapping===y.mapping&&Number.isSafeInteger(y.gross)&&Number.isSafeInteger(y.profit)));
+ let change='ยังเทียบรอบก่อนไม่ได้';
+ if(before.every(Boolean)&&saved.rows.filter(y=>Number.isSafeInteger(y.gross)&&Number.isSafeInteger(y.profit)).length===rows.length){
+  const old=total(before,'profit'),diff=profit-old,oldMargin=per(old,total(before,'gross'));
+  const ratio=old>0&&profit>=0?' ('+(diff>0?'+':'')+(100*diff/old).toFixed(1)+'%)':'';
+  const points=margin!==null&&oldMargin!==null?Number(margin.slice(0,-1))-Number(oldMargin.slice(0,-1)):null;
+  change='รอบก่อน '+money(old)+' · '+(diff>0?'เพิ่ม ':diff<0?'ลด ':'คงเดิม ')+money(diff)+ratio+
+   (points===null?'':' · มาร์จิ้น '+(points>0?'+':'')+points.toFixed(1)+' จุดเปอร์เซ็นต์');
+ }
+ return '💰 '+(profit<0?'ขาดทุน ':'กำไร ')+money(profit)+(margin===null?'':' ('+margin+' ของยอดขาย)')+
+  (partial?' · เฉพาะสินค้าที่มีข้อมูล':'')+' ก่อนค่าใช้จ่ายประจำ\n'+change;
+}
 // The scheduled digest ranks campaigns, not pooled product totals.
-function hourlyDigest(r,live,already=[],base=''){
+function hourlyDigest(r,live,already=[],base='',hour=local(Date.parse(r.at)).slice(0,13)){
  const sent=new Set(already), status=new Map(live.map(x=>[x.label,x.enabled]));
  const eligible=r.campaigns.filter(x=>x.spend>0&&status.get(x.account)?.has(x.key.split(':')[1]));
  const label=x=>clean(x.name,62)+' · '+x.account+' · …'+x.key.slice(-9);
@@ -139,7 +164,7 @@ function hourlyDigest(r,live,already=[],base=''){
  const failed=r.accounts.filter(x=>!x.ok||!status.get(x.label)).map(x=>x.label);
  const header='📊 Meta Ads '+r.date+' · '+local(Date.parse(r.at)).slice(11,16)+' น.';
  let summary='ค่าแอดวันนี้ '+(failed.length?'ที่อ่านได้ ':'')+'฿'+fmt(r.spendTotal??0)+' · ใช้เงิน '+r.spentRows.length+' แคม'+
-  (failed.length?'\nข้อมูลไม่ครบ: '+failed.join(', '):'')+
+  (failed.length?'\nข้อมูลไม่ครบ: '+failed.join(', '):'')+'\n\n'+profitDigest(r,hour)+
   group('🔴 ซื้อแพงกว่า ฿100',expensive,buyLine)+group('🟢 ซื้อไม่เกิน ฿80',cheap,buyLine)+
   group('💬 แชทถูกสุด',chat,x=>'ต้นทุนแชท ฿'+fmt(Math.round(x.chatCost))+' ('+x.chats+' แชท)');
  if(!expensive.length&&!cheap.length&&!chat.length)summary+='\nยังไม่มีต้นทุนซื้อหรือแชทที่เทียบได้ในแคมที่เปิด';
@@ -405,7 +430,7 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
   try{
    const s=read();if(!s.hourly||s.last===h||!Object.keys(s.products).length)return;
    const [r,live]=await Promise.all([report(t.slice(0,10)),currentlyOn()]);
-   const list=hourlyDigest(r,live,s.campaignAlerts?.date===r.date?s.campaignAlerts.keys:[],base());
+   const list=hourlyDigest(r,live,s.campaignAlerts?.date===r.date?s.campaignAlerts.keys:[],base(),h);
    if(route!==receiver||!receiver.verified()||!read().hourly)return;
    update(x=>{x.last=h;x.history=[...x.history,{hour:h,metric:'meta-v1',rows:r.rows.map(({sku,name,ads,gross,roas,profit,mapping,metaRoas,metaType})=>({sku,name,ads,gross,roas,profit,mapping,metaRoas,metaType}))}].slice(-744);});
    for(const m of list){

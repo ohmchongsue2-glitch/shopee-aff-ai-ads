@@ -34,6 +34,17 @@ const many=Array.from({length:150},(_,i)=>({...shortRows[1],key:'BU1-4:'+String(
 const multi=hourlyDigest({...shortReport,campaigns:many,spentRows:many},[{label:'BU1-4',enabled:new Set(many.map(r=>r.key.split(':')[1]))}]);
 assert.equal(multi.flatMap(x=>x.keys).length,150);
 assert.ok(multi.every(x=>x.text.length<=3900));
+const withProfit={...shortReport,rows:[{sku:'bird',mapping:'m',input:{},gross:100000,profit:10000}],
+ history:[{hour:'2026-12-14T14',metric:'meta-v1',rows:[{sku:'bird',mapping:'m',gross:80000,profit:8000}]}]};
+const line=hourlyDigest(withProfit,status)[0].text;
+assert.match(line,/กำไร \+฿100\.00 \(10\.0% ของยอดขาย\)/);
+assert.match(line,/เพิ่ม \+฿20\.00 \(\+25\.0%\)/);
+const loss=hourlyDigest({...withProfit,rows:[{...withProfit.rows[0],profit:-2000}]},status)[0].text;
+assert.match(loss,/ขาดทุน −฿20\.00 \(-2\.0% ของยอดขาย\)/);
+assert.match(loss,/ลด −฿100\.00/);
+assert.doesNotMatch(loss,/−฿100\.00 \(.*%\)/);
+assert.match(first[0].text,/ยอดขายหรือต้นทุนยังไม่ครบ/);
+
 (async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hub-'));
  try{
