@@ -21,9 +21,12 @@ function createMetaGuard({file,fetcher=fetch,now=()=>Date.now(),initialAccount='
  queued++;
  const task=tail.then(async()=>{
  const stop=limited(account);if(stop)throw stop;
- const r=await fetcher(url,{...opt,signal:opt.signal||AbortSignal.timeout(45000)}),j=await r.json();
- if(!r.ok){const m=j.error||{};if(r.status===429||[4,17,32,341,613,80000,80004].includes(Number(m.code))||/too many calls|rate.?limit|request limit reached/i.test(m.message||''))throw block(account,r.headers);
- const e=Error(m.error_user_msg||m.message||'Meta API error');e.meta={code:m.code,subcode:m.error_subcode,title:m.error_user_title,message:m.message,userMessage:m.error_user_msg,traceId:m.fbtrace_id};throw e;}
+ const r=await fetcher(url,{...opt,signal:opt.signal||AbortSignal.timeout(45000)});
+ if(r.status===429)throw block(account,r.headers);
+ let j;
+ try{j=await r.json()}catch(e){e.status=r.status;e.retryAfter=hint(r.headers);throw e}
+ if(!r.ok){const m=j.error||{};if([4,17,32,341,613,80000,80004].includes(Number(m.code))||/too many calls|rate.?limit|request limit reached/i.test(m.message||''))throw block(account,r.headers);
+ const e=Error(m.error_user_msg||m.message||'Meta API error');e.status=r.status;e.retryAfter=hint(r.headers);e.transient=m.is_transient===true;e.meta={code:m.code,subcode:m.error_subcode,title:m.error_user_title,message:m.message,userMessage:m.error_user_msg,traceId:m.fbtrace_id};throw e;}
  if(read){if(cache.size>=500)cache.delete(cache.keys().next().value);cache.set(key,{value:structuredClone(j),expires:now()+ttl(route)})}
  else{for(const k of cache.keys())if(k.startsWith(account+':'))cache.delete(k)}
  return j;

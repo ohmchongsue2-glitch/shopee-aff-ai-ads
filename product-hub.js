@@ -128,7 +128,7 @@ function profitDigest(r,hour){
  const saved=(r.history??[]).find(x=>normalizeSlot(x.hour)===prior&&x.metric==='meta-v1');
  const before=rows.map(x=>saved?.rows.find(y=>x.sku===y.sku&&x.mapping===y.mapping&&Number.isSafeInteger(y.gross)&&Number.isSafeInteger(y.profit)));
  let change='ยังเทียบรอบก่อนไม่ได้';
- if(before.every(Boolean)&&saved.rows.filter(y=>Number.isSafeInteger(y.gross)&&Number.isSafeInteger(y.profit)).length===rows.length){
+ if(saved?.adSnapshot?.complete!==false&&r.accounts.every(a=>a.ok)&&before.every(Boolean)&&saved.rows.filter(y=>Number.isSafeInteger(y.gross)&&Number.isSafeInteger(y.profit)).length===rows.length){
   const old=total(before,'profit'),diff=profit-old,oldMargin=per(old,total(before,'gross'));
   const ratio=old>0&&profit>=0?' ('+(diff>0?'+':'')+(100*diff/old).toFixed(1)+'%)':'';
   const points=margin!==null&&oldMargin!==null?Number(margin.slice(0,-1))-Number(oldMargin.slice(0,-1)):null;
@@ -159,7 +159,7 @@ function hourlyPerformance(r,hour){
   '\n'+metricText('ซื้อ Meta','ต้นทุนซื้อ',buy.count,buy.spend,known(buy));
  const previous=previousSlot(hour);
  const prev=(r.history??[]).find(x=>normalizeSlot(x.hour)===previous)?.adSnapshot;
- if(previous.slice(0,10)!==r.date||!prev)return today+'\n\nรอบนี้: ยังไม่มีข้อมูลรอบก่อนให้เทียบ';
+ if(previous.slice(0,10)!==r.date||!prev?.complete)return today+'\n\nรอบนี้: ยังไม่มีข้อมูลรอบก่อนให้เทียบ';
  const prior=new Map(prev.rows.map(x=>[x.key,x]));
  function paired(type){
   const pair=cur.rows.flatMap(x=>{
@@ -177,55 +177,59 @@ function hourlyPerformance(r,hour){
   '\n'+metricText('แชทเพิ่ม','ต้นทุนแชท',dc.count,dc.spend,dc.partial)+
   '\n'+metricText('ซื้อ Meta เพิ่ม','ต้นทุนซื้อ',db.count,db.spend,db.partial)+'\n\n'+today;
 }
-// The scheduled digest ranks campaigns, not pooled product totals.
 function hourlyDigest(r,live,already=[],base='',hour=slot(local(Date.parse(r.at)))){
  const sent=new Set(already), status=new Map(live.map(x=>[x.label,x.enabled]));
- const eligible=r.campaigns.filter(x=>x.spend>0&&status.get(x.account)?.has(x.key.split(':')[1]));
- const label=x=>clean(x.name,62)+' · '+x.account+' · …'+x.key.slice(-9);
- const candidates=eligible.map(x=>{
-  const chats=x.actions?.[conversationType]??null;
-  const buy=purchaseCost([x]);
-  return {...x,chats,buy,chatCost:chats>0?x.spend/chats:null};
- });
- const alerts=[];
- const flag=(x,kind,why)=>{
-  const key=x.key+':'+kind;
-  if(!sent.has(key))alerts.push({key,text:'• '+label(x)+'\n  '+why+' · ค่าแอด ฿'+fmt(x.spend)});
- };
- const buyLine=x=>'ต้นทุนซื้อ Meta ฿'+fmt(Math.round(x.spend/x.buy.count))+' ('+x.buy.count+' ซื้อ)';
- for(const x of candidates){
-  if(x.spend>=5000&&x.chats===0)flag(x,'zero-chat','ยังไม่มีแชท (0)');
-  if(x.spend>=5000&&x.chats===null)flag(x,'unknown-chat','Meta ยังไม่แสดงแชท (ไม่ใช่ยืนยันว่า 0)');
-  if(x.buy.count>0&&x.spend>10000*x.buy.count)flag(x,'high-buy',buyLine(x));
- }
- const buyRows=candidates.filter(x=>x.buy.count>0).sort((a,b)=>a.spend/a.buy.count-b.spend/b.buy.count);
- const expensive=buyRows.filter(x=>x.spend>10000*x.buy.count).reverse().slice(0,3);
- const cheap=buyRows.filter(x=>x.spend<=8000*x.buy.count).slice(0,3);
- const chat=candidates.filter(x=>x.chats>0).sort((a,b)=>a.chatCost-b.chatCost).slice(0,2);
- const group=(title,rows,line)=>rows.length?'\n\n'+title+'\n'+rows.map(x=>'• '+label(x)+'\n  '+line(x)).join('\n'):'';
  const failed=r.accounts.filter(x=>!x.ok||!status.get(x.label)).map(x=>x.label);
- const header='📊 Meta Ads '+r.date+' · '+local(Date.parse(r.at)).slice(11,16)+' น.';
- const coverage=r.accounts.every(a=>a.ok)?'ใช้เงิน '+r.spentRows.length+' แคม':r.spentRows.length?'พบ '+r.spentRows.length+' แคมที่ใช้เงินในบัญชีที่อ่านได้':'ยังสรุปจำนวนแคมที่ใช้เงินไม่ได้';
- let summary=hourlyPerformance(r,hour)+'\n'+coverage+
-  (failed.length?' · ข้อมูลไม่ครบ: '+failed.join(', '):'')+'\n\n'+profitDigest(r,hour)+
-  group('🔴 ซื้อแพงกว่า ฿100',expensive,buyLine)+group('🟢 ซื้อไม่เกิน ฿80',cheap,buyLine)+
-  group('💬 แชทถูกสุด',chat,x=>'ต้นทุนแชท ฿'+fmt(Math.round(x.chatCost))+' ('+x.chats+' แชท)');
- if(!expensive.length&&!cheap.length&&!chat.length)summary+='\nยังไม่มีต้นทุนซื้อหรือแชทที่เทียบได้ในแคมที่เปิด';
- summary+='\n\nยอดซื้อ Meta ไม่ใช่บิลจ่ายจริง'+(base?'\n'+base:'');
- const parts=[]; let alertText='',keys=[];
- for(const a of alerts){
-  if(alertText.length+a.text.length>2450){parts.push({text:header+'\n🚨 เตือนแคม (ต่อ)\n'+alertText,keys});alertText='';keys=[];}
-  alertText+=(alertText?'\n':'')+a.text;keys.push(a.key);
+ const full=r.accounts.every(a=>a.ok);
+ const header='📊 Meta Ads '+r.date+' · '+local(Date.parse(r.at)).slice(11,16)+' น. ไทย';
+ const parts=[];
+ let text=header,keys=[];
+ function append(line,ids=[],section='รายสินค้า'){
+  if(text.length+line.length+2>3850){
+   parts.push({text,keys});text=header+' · '+section+' (ต่อ)';keys=[];
+  }
+  text+='\n\n'+line;keys.push(...ids);
  }
- const alertsLine=alertText?'\n\n🚨 เตือนแคม\n'+alertText:'';
- const report=header+alertsLine+'\n\n'+summary;
- if(report.length<=3900)parts.push({text:report,keys});else{
-  if(alertText)parts.push({text:header+alertsLine,keys});
-  parts.push({text:header+'\n'+summary,keys:[]});
+ append('1️⃣ รายสินค้า · สะสมวันนี้ ทุกสถานะที่จับคู่ได้\n— = ไม่มีข้อมูลหรือคำนวณไม่ได้ · ต้นทุนต่อผลใช้เฉพาะแคมที่รายงานผล\nกำไรจากยอดจ่ายจริงที่บันทึกและต้นทุนครบ ก่อนค่าใช้จ่ายประจำ'+
+  (failed.length?'\nข้อมูลไม่ครบ: '+failed.join(', '):''));
+ for(const x of r.rows??[]){
+  const spend=x.ads==null?(x.partialSpend>0?'฿'+fmt(x.partialSpend)+' (บางส่วน)':'—'):'฿'+fmt(x.ads);
+  const metric=(label,cost,m)=>metricText(label,cost,m?.count??null,m?.spend,x.ads==null||m?.missing>0);
+  const profit=x.input&&Number.isSafeInteger(x.profit)&&Number.isSafeInteger(x.gross)?
+   'จ่ายจริง ฿'+fmt(x.gross)+' · '+(x.profit<0?'ขาดทุน':'กำไร')+' ฿'+fmt(Math.abs(x.profit)):'กำไร —';
+  append('• '+(x.name||x.sku)+' · แอด '+spend+'\n'+metric('แชท','ต้นทุนแชท',x.chats)+'\n'+
+   metric('ซื้อ Meta','ต้นทุนซื้อ',x.metaOrders)+'\n'+profit);
  }
- return parts;
+ if(r.unmapped?.count)append('ยังไม่จับคู่ '+r.unmapped.count+' แคม · ฿'+fmt(r.unmapped.spend)+(full?'':' (บางบัญชี)'));
+ const coverage=full?'ใช้เงิน '+r.spentRows.length+' แคม':r.spentRows.length?'พบ '+r.spentRows.length+' แคมที่ใช้เงินในบัญชีที่อ่านได้':'ยังสรุปจำนวนแคมที่ใช้เงินไม่ได้';
+ append('ภาพรวมที่อ่านได้ รวมแคมที่ยังไม่จับคู่ · '+coverage+'\n'+hourlyPerformance(r,hour)+'\n'+profitDigest(r,hour));
+ const alerts=[];
+ let ongoing=0,missing=0;
+ for(const x of r.campaigns){
+  if(x.spend<5000||!status.get(x.account)?.has(x.key.split(':')[1]))continue;
+  const chats=x.actions?.[conversationType];
+  const values=metaTypes.map(k=>x.actions?.[k]).filter(Number.isSafeInteger);
+  // A narrower event can be zero while a broader purchase event is positive.
+  const buy=values[0]===0&&values.some(n=>n>0)?null:purchaseCost([x]).count;
+  const hits=[];
+  if(chats===0)hits.push(['zero-chat','0 แชท']);
+  if(x.spend>=10000&&buy===0)hits.push(['zero-buy','0 ซื้อ Meta']);
+  if(buy>0&&x.spend>10000*buy)hits.push(['high-buy','CPA Meta '+(Math.round(x.spend/buy)===10000?'> ฿100':'฿'+fmt(Math.round(x.spend/buy)))+' ('+buy+' ซื้อ)']);
+  if(chats==null||(x.spend>=10000&&buy===null))missing++;
+  const fresh=hits.filter(([kind])=>!sent.has(x.key+':'+kind));
+  if(!fresh.length){if(hits.length)ongoing++;continue;}
+  alerts.push({line:'• '+clean(x.name,62)+' · '+x.account+' · …'+x.key.slice(-9)+'\n  ฿'+fmt(x.spend)+' · '+fresh.map(a=>a[1]).join(' / '),
+   ids:fresh.map(([kind])=>x.key+':'+kind)});
+ }
+ append('2️⃣ แคมเปิดอยู่ · แจ้งเท่านั้น · สะสมวันนี้\n'+(alerts.length?'🚨 เข้าเกณฑ์ใหม่ '+alerts.length+' แคม':'ไม่พบรายการใหม่จากข้อมูลที่อ่านได้')+
+  (ongoing?' · ยังเข้าเกณฑ์เดิม '+ongoing+' แคม':'')+
+  (missing?'\nข้อมูลแชทหรือซื้อไม่ครบ '+missing+' แคม · ข้อมูลที่ขาดไม่นับเป็น 0':'')+
+  (failed.length?'\nตรวจไม่ครบ: '+failed.join(', '):''),[],'เตือนแคม');
+ for(const a of alerts)append(a.line,a.ids,'เตือนแคม');
+ if(base)append(base,[],'รายละเอียด');
+ parts.push({text,keys});return parts;
 }
-function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=console.log}){
+function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=console.log,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
  const file=path.join(dir,'product-hub-v1.json'), base=()=>new URL(env.APP_ORIGIN||'https://shopee-aff-ai-ads-production.up.railway.app').origin+'/roas.html';
  let state;
  function read(){
@@ -297,11 +301,30 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
   logger('PRODUCT_HUB META_READ_FAILED '+stage+' '+label+' '+reason);
  }
  const cache=new Map(), pending=new Map();
- async function ads(d){
-  const c=cache.get(d);if(c&&now()-c.at<120000)return c;
-  if(pending.has(d))return pending.get(d);
+ // Retry only failed GETs through the same account guard, within the scheduled window.
+ async function readGraph(url,deadline){
+  for(let attempt=0;;attempt++){
+   try{return await graph(url,{},true);}
+   catch(e){
+    const code=Number(e.meta?.code),status=Number(e.status),delay=2000*2**attempt;
+    const limited=e.metaRate||e.retryAt||e.retryAfter||status===429||[4,17,32,341,613,80000,80004].includes(code);
+    const transient=e.transient||[1,2].includes(code)||(!code&&status>=500)||status===408||
+     e.name==='TimeoutError'||e.message==='fetch failed'||/^(ECONNRESET|ETIMEDOUT|EAI_AGAIN|UND_ERR_SOCKET)$/.test(e.cause?.code||e.code);
+    if(!deadline||limited||!transient||attempt>=2||now()+delay>=deadline)throw e;
+    logger('PRODUCT_HUB META_READ_RETRY '+(attempt+1));
+    await sleep(delay);
+    if(now()>=deadline)throw e;
+   }
+  }
+ }
+ async function ads(d,deadline){
+  const c=cache.get(d);if(c&&now()-c.at<120000&&(!deadline||c.accounts.every(a=>a.ok)))return c;
+  if(pending.has(d)){
+   const result=await pending.get(d);
+   if(!deadline||result.accounts.every(a=>a.ok))return result;
+  }
   if(pending.size>=3)throw err('กำลังโหลดค่าแอด กรุณาลองอีกครั้ง');
-  const get=(p,q)=>graph(p+'?'+new URLSearchParams(q),{},true);
+  const get=(p,q)=>readGraph(p+'?'+new URLSearchParams(q),deadline);
   const job=(async()=>{
    const a=await Promise.all(accounts.map(async label=>{
     try{
@@ -328,16 +351,16 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
   pending.set(d,job);try{return await job;}finally{pending.delete(d);}
  }
  let activeCache=null,activePending=null;
- async function currentlyOn(){
-  if(activeCache&&now()-activeCache.at<90000)return activeCache.data;
-  if(activePending)return activePending;
+ async function currentlyOn(deadline){
+  if(activeCache&&now()-activeCache.at<90000&&(!deadline||activeCache.data.every(a=>a.enabled)))return activeCache.data;
+  if(activePending){const result=await activePending;if(!deadline||result.every(a=>a.enabled))return result;}
   activePending=Promise.all(accounts.map(async label=>{
    try{
     const a=env['TELEGRAM_AD_ACCOUNT_'+label.replace('-','')];if(!id(a))throw Error('scope');
     const ids=new Set(),cursors=new Set(),enabled=new Set();let cursor='';
     for(let i=0;i<30;i++){
      const q=new URLSearchParams({fields:'id,status',limit:'250',...(cursor?{after:cursor}:{})});
-     const j=await graph('/act_'+a+'/campaigns?'+q,{},true);
+     const j=await readGraph('/act_'+a+'/campaigns?'+q,deadline);
      if(!Array.isArray(j?.data))throw Error('data');
      for(const x of j.data){
       if(!id(x.id)||!['ACTIVE','PAUSED','ARCHIVED','DELETED'].includes(x.status)||ids.has(x.id))throw Error('row');
@@ -351,9 +374,9 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
   }));
   try{const data=await activePending;activeCache={at:now(),data};return data;}finally{activePending=null;}
  }
- async function report(d){
+ async function report(d,deadline=0){
   if(!day(d)||d>local(now()).slice(0,10))throw err('เลือกวันที่ไม่เกินวันนี้');
-  const a=await ads(d),s=read(),by=new Map(a.rows.map(x=>[x.key,x])),status=new Map(a.accounts.map(x=>[x.label,x.ok]));
+  const a=await ads(d,deadline),s=read(),by=new Map(a.rows.map(x=>[x.key,x])),status=new Map(a.accounts.map(x=>[x.label,x.ok]));
   const products=Object.values(s.products),manual=new Map(products.flatMap(p=>p.links.map(k=>[k,p.sku]))),auto=new Map();
   for(const c of a.rows){
    if(manual.has(c.key))continue;
@@ -395,7 +418,7 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
    spendTotal:a.rows.reduce((sum,x)=>sum+x.spend,0),
    spentRows:a.rows.filter(x=>x.spend>0).map(x=>({key:x.key,account:x.account})),
    unmapped:a.rows.filter(x=>!claimed.has(x.key)&&x.spend>0).reduce((t,x)=>({count:t.count+1,spend:t.spend+x.spend}),{count:0,spend:0}),
-   campaigns:a.rows.map(x=>{const metric=metaTypes.find(k=>Object.hasOwn(x.meta,k))??null;const metaGross=metric===null?null:x.meta[metric];return {...x,mapped:claimed.has(x.key),mappedSku:claimed.get(x.key)??null,matchSource:manual.has(x.key)?'manual':auto.has(x.key)?'name':null,metaGross,metaRoas:metaGross!==null&&x.spend>0?metaGross/x.spend:null};}).sort((x,y)=>y.spend-x.spend).slice(0,500),history:s.history.filter(x=>x.hour.startsWith(d)).slice(-48)};
+   campaigns:a.rows.map(x=>{const metric=metaTypes.find(k=>Object.hasOwn(x.meta,k))??null;const metaGross=metric===null?null:x.meta[metric];return {...x,mapped:claimed.has(x.key),mappedSku:claimed.get(x.key)??null,matchSource:manual.has(x.key)?'manual':auto.has(x.key)?'name':null,metaGross,metaRoas:metaGross!==null&&x.spend>0?metaGross/x.spend:null};}).sort((x,y)=>y.spend-x.spend).slice(0,deadline?Infinity:500),history:s.history.filter(x=>x.hour.startsWith(d)).slice(-48)};
  }
  function messages(r,key,hour=null,live=[]){
   const rows=r.rows.filter(x=>!key||x.sku===key);
@@ -478,7 +501,9 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
   const receiver=route;busy=true;
   try{
    const s=read();if(!s.hourly||normalizeSlot(s.last)===h||!Object.keys(s.products).length)return;
-   const [r,live]=await Promise.all([report(t.slice(0,10)),currentlyOn()]);
+   const deadline=Date.parse(h+':00+07:00')+600000;
+   const [r,live]=await Promise.all([report(t.slice(0,10),deadline),currentlyOn(deadline)]);
+   if(slot(local(now()))!==h)return;
    const list=hourlyDigest(r,live,s.campaignAlerts?.date===r.date?s.campaignAlerts.keys:[],base(),h);
    if(route!==receiver||!receiver.verified()||!read().hourly)return;
    update(x=>{x.last=h;x.history=[...x.history.map(({adSnapshot,...old})=>old.hour.startsWith(r.date)?{...old,adSnapshot}:old),{hour:h,metric:'meta-v1',adSnapshot:hourSnapshot(r),rows:r.rows.map(({sku,name,ads,gross,roas,profit,mapping,metaRoas,metaType})=>({sku,name,ads,gross,roas,profit,mapping,metaRoas,metaType}))}].slice(-1488);});
@@ -491,7 +516,7 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
      x.campaignAlerts={date:r.date,keys:[...new Set([...old,...m.keys])]};
     });
    }
-   logger('PRODUCT_HUB HOURLY_DELIVERED COMPACT');
+   logger('PRODUCT_HUB HOURLY_DELIVERED COMPACT products-v2 '+h+' parts='+list.length+' insights='+r.accounts.filter(a=>a.ok).length+' active='+live.filter(a=>a.enabled).length+' alerts='+list.flatMap(m=>m.keys).length);
   }catch{retry=now()+120000;logger('PRODUCT_HUB HOURLY_TEMPORARY_ERROR');}finally{busy=false;}
  }
  async function telegram({m,send,owner}){
