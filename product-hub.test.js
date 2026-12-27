@@ -44,6 +44,19 @@ assert.match(loss,/ขาดทุน −฿20\.00 \(-2\.0% ของยอด�
 assert.match(loss,/ลด −฿100\.00/);
 assert.doesNotMatch(loss,/−฿100\.00 \(.*%\)/);
 assert.match(first[0].text,/ยอดขายหรือต้นทุนยังไม่ครบ/);
+const hourRows=[{...shortRows[4],spend:30000,actions:{[chatType]:10,omni_purchase:3}}];
+const hourData={...shortReport,campaigns:hourRows,spentRows:hourRows,spendTotal:30000,
+ history:[{hour:'2026-12-14T14',adSnapshot:{complete:true,spend:20000,size:1,rows:[
+  {key:hourRows[0].key,spend:20000,actions:{[chatType]:5,omni_purchase:2}}]}}]};
+const hr=hourlyDigest(hourData,status)[0].text;
+assert.match(hr,/รอบนี้เทียบ 14:00 · ค่าแอด \+฿100\.00/);
+assert.match(hr,/แชทเพิ่ม 5 · ต้นทุนแชท ฿20\.00/);
+assert.match(hr,/ซื้อ Meta เพิ่ม 1 · ต้นทุนซื้อ ฿100\.00/);
+assert.match(hr,/แชท 10 · ต้นทุนแชท ฿30\.00/);
+const missingRead=hourlyDigest({...hourData,accounts:[{label:'BU1-4',ok:false}]},status)[0].text;
+assert.match(missingRead,/เทียบ 14:00 · ค่าแอด —/);
+assert.match(missingRead,/ต้นทุนแชท ฿20\.00 \(เฉพาะแคมที่เทียบได้\)/);
+
 
 (async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hub-'));
@@ -89,10 +102,10 @@ assert.match(first[0].text,/ยอดขายหรือต้นทุนย�
  reopened.authorize('554433',send,()=>true);await reopened.tick();assert.equal(sent.length,prev+1);
  fail=false; spend='100.00'; value='300.00';
  clock=Date.parse('2026-12-14T09:00:15Z');await reopened.tick();
- assert.match(sent.at(-1).text,/ค่าแอดวันนี้ ฿200\.00 · ใช้เงิน 2 แคม/);
+ assert.match(sent.at(-1).text,/สะสมวันนี้ · ค่าแอด ฿200\.00/);
  assert.doesNotMatch(sent.at(-1).text,/🚨/);
  spend='120.00'; value='270.00';clock=Date.parse('2026-12-14T10:00:15Z');await reopened.tick();
- assert.match(sent.at(-1).text,/ค่าแอดวันนี้ ฿240\.00 · ใช้เงิน 2 แคม/);
+ assert.match(sent.at(-1).text,/รอบนี้เทียบ 16:00 · ค่าแอด \+฿40\.00/);
  const after=sent.length;await reopened.tick();assert.equal(sent.length,after);
  
  const routes={};hub.mount({get:(p,f)=>routes[p]=f,post:(p,f)=>routes[p]=f});
