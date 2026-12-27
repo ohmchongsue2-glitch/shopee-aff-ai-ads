@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict'), fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {createHub,calc,purchaseCost}=require('./product-hub');
+const {createHub,calc,purchaseCost,hourlyDigest}=require('./product-hub');
 assert.deepEqual(purchaseCost([{spend:10000,actions:{omni_purchase:1,purchase:1}},{spend:9000,actions:{omni_purchase:3,purchase:3}},{spend:15000,actions:{}}]),{type:'omni_purchase',count:4,spend:19000,excludedSpend:15000,missing:1,cpa:4750});
 assert.equal(purchaseCost([{spend:4000,actions:{purchase:0}}]).cpa,null);
 assert.equal(purchaseCost([{spend:null,actions:{}}]).count,null);
@@ -11,6 +11,29 @@ assert.equal(chosenPurchase.excludedSpend,20000);
 assert.equal(purchaseCost([mixedPurchase[1]],chosenPurchase.type).count,null);
 assert.equal(purchaseCost([...mixedPurchase,{spend:30000,actions:{purchase:6}}]).cpa,5000);
 const {createCommands}=require('./telegram-campaigns');
+const chatType='onsite_conversion.messaging_conversation_started_7d';
+const shortRows=[
+ ['100001',4999,0,null],['100002',5000,0,null],['100003',5000,null,null],
+ ['100004',20000,2,2],['100005',20001,2,2],['100006',12000,8,3],['100007',64000,0,1]
+].map(([id,spend,chats,buys])=>({key:'BU1-4:'+id,account:'BU1-4',name:'แคม '+id,spend,actions:{
+ ...(chats===null?{}:{[chatType]:chats}),...(buys===null?{}:{omni_purchase:buys,purchase:buys})}}));
+const shortReport={date:'2026-12-14',at:'2026-12-14T08:00:00Z',accounts:[{label:'BU1-4',ok:true}],
+ campaigns:shortRows,spentRows:shortRows,spendTotal:shortRows.reduce((n,x)=>n+x.spend,0)};
+const status=[{label:'BU1-4',enabled:new Set(shortRows.slice(0,6).map(x=>x.key.split(':')[1]))}];
+const first=hourlyDigest(shortReport,status,[],'https://example.test/roas.html');
+assert.deepEqual(first.flatMap(x=>x.keys),['BU1-4:100002:zero-chat','BU1-4:100003:unknown-chat','BU1-4:100005:high-buy']);
+assert.match(first[0].text,/ยังไม่มีแชท \(0\)/);
+assert.match(first[0].text,/ไม่ใช่ยืนยันว่า 0/);
+assert.match(first[0].text,/ซื้อไม่เกิน ฿80/);
+assert.match(first[0].text,/ต้นทุนซื้อ Meta ฿40\.00 \(3 ซื้อ\)/);
+assert.doesNotMatch(first[0].text,/100007/);
+const second=hourlyDigest(shortReport,status,first.flatMap(x=>x.keys));
+assert.doesNotMatch(second[0].text,/🚨/);
+assert.ok(first.every(x=>x.text.length<=3900));
+const many=Array.from({length:150},(_,i)=>({...shortRows[1],key:'BU1-4:'+String(200000+i),name:'แคม '.repeat(35)}));
+const multi=hourlyDigest({...shortReport,campaigns:many,spentRows:many},[{label:'BU1-4',enabled:new Set(many.map(r=>r.key.split(':')[1]))}]);
+assert.equal(multi.flatMap(x=>x.keys).length,150);
+assert.ok(multi.every(x=>x.text.length<=3900));
 (async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hub-'));
  try{
@@ -40,7 +63,7 @@ const {createCommands}=require('./telegram-campaigns');
  const pre=await hub.previewTest({sku:'heart',date:'2026-12-14',gross:597,orders:3,qty:3});assert.match(pre.text,/ไม่ใช่ยอดรับเงินจริง/);assert.match(pre.text,/2\.98×/);assert.match(pre.text,/ค่าส่ง ฿54\.00 · VAT ขาย ฿39\.06/);assert.equal((await hub.report('2026-12-14')).rows[0].productSettings.shipping,1800);assert.equal((await hub.report('2026-12-14')).rows[0].gross,641100);
  let scenarioSends=0;hub.authorize('554433',async(recipient,body)=>{assert.equal(recipient,'554433');assert.match(body,/มูลค่าการซื้อตาม Meta/);scenarioSends++;return {message_id:999};},()=>true);const scenarioInput={sku:'heart',date:'2026-12-14',gross:597,orders:3,qty:3};assert.deepEqual(await hub.sendTest(scenarioInput),{sent:true});await assert.rejects(hub.sendTest(scenarioInput),/รายการนี้|ชุดนี้แล้ว/);assert.equal(scenarioSends,1);
  fail=true;clock+=150000;r=await hub.report('2026-12-14');assert.equal(r.rows[0].roas,null);assert.equal(r.rows[0].partialSpend,10000);
- const send=async(owner,text)=>sent.push({owner,text}); const runner=createCommands({graph,owner:'554433',ids:{'BU1-4':'111111','BU1-5':'222222','BU1-7':'333333'},hub,now:()=>clock,send});
+ const send=async(owner,text)=>{sent.push({owner,text});return {message_id:sent.length};}; const runner=createCommands({graph,owner:'554433',ids:{'BU1-4':'111111','BU1-5':'222222','BU1-7':'333333'},hub,now:()=>clock,send});
  const m={chat:{id:554433,type:'private'},from:{id:554433},date:Math.floor(clock/1000),text:'/roas heart'};
  assert.equal(await runner({...m,chat:{id:554433,type:'group'}}),false);
  assert.equal(sent.length,0);assert.equal(await runner(m),true);assert.match(sent[0].text,/โมบายหัวใจ/);
@@ -50,21 +73,22 @@ const {createCommands}=require('./telegram-campaigns');
  assert.equal((await reopened.report('2026-12-14')).history.length,1);
  assert.equal((await reopened.report('2026-12-14')).history[0].metric,'meta-v1');
  assert.doesNotMatch(sent.at(-1).text,/ต้นทุน ฿/);
- assert.match(sent.at(-1).text,/ยังไม่มีรอบชั่วโมงก่อน/);
+ assert.match(sent.at(-1).text,/Meta Ads/);
+ assert.match(sent.at(-1).text,/Meta ยังไม่แสดงแชท/);
  reopened.authorize('554433',send,()=>true);await reopened.tick();assert.equal(sent.length,prev+1);
  fail=false; spend='100.00'; value='300.00';
  clock=Date.parse('2026-12-14T09:00:15Z');await reopened.tick();
- assert.match(sent.at(-1).text,/ROAS 3\.00×/);assert.match(sent.at(-1).text,/แคมเปิดอยู่ 3 แคม \(BU1-4 2 · BU1-5 0 · BU1-7 1\)/);assert.match(sent.at(-1).text,/แคมที่ใช้เงินในวันที่รายงาน: 2 แคม \(เปิด 1 · ปิด 1\)/);
+ assert.match(sent.at(-1).text,/ค่าแอดวันนี้ ฿200\.00 · ใช้เงิน 2 แคม/);
+ assert.doesNotMatch(sent.at(-1).text,/🚨/);
  spend='120.00'; value='270.00';clock=Date.parse('2026-12-14T10:00:15Z');await reopened.tick();
- assert.match(sent.at(-1).text,/📈 \+20\.0%/);assert.match(sent.at(-1).text,/ROAS 2\.25× · 📉 -25\.0%/);
- assert.match(sent.at(-1).text,/มูลค่าซื้อ Meta ฿540\.00/);
+ assert.match(sent.at(-1).text,/ค่าแอดวันนี้ ฿240\.00 · ใช้เงิน 2 แคม/);
  const after=sent.length;await reopened.tick();assert.equal(sent.length,after);
  
  const routes={};hub.mount({get:(p,f)=>routes[p]=f,post:(p,f)=>routes[p]=f});
  const reply={status(n){this.code=n;return this},json(v){this.body=v;}};
  await routes['/api/product-hub']({query:{date:'2026-12-14'}},reply);assert.equal(reply.body.rows[0].gross,50000);
  let fullTestSends=0;hub.authorize('554433',async(recipient,body)=>{
-  assert.equal(recipient,'554433');assert.match(body,/ทดสอบรายงานจริงนอกเวลา/);assert.match(body,/แคมที่ใช้เงินในวันที่รายงาน/);assert.doesNotMatch(body,/ต้นทุน ฿/);
+  assert.equal(recipient,'554433');assert.match(body,/ทดสอบรายงานจริงนอกเวลา/);assert.match(body,/ใช้เงิน 2 แคม/);assert.doesNotMatch(body,/ต้นทุน ฿/);
   fullTestSends++;return {message_id:1000};
  },()=>true);
  await routes['/api/product-hub/report-test']({},reply);assert.equal(reply.body.sent,true);
