@@ -28,7 +28,7 @@ function renderCampaigns(){
  area.append(table);if(hits.length>35)area.append(el('p','แสดง 35 จาก '+hits.length+' รายการ ลองพิมพ์ชื่อหรือรหัสเพื่อกรอง'));
 }
 function render(){
- const b=$('hourly');b.disabled=false;b.textContent=model.hourly?'Telegram รายชั่วโมง: เปิด':'Telegram รายชั่วโมง: ปิด';
+ const b=$('hourly');b.disabled=false;b.textContent=model.hourly?'Telegram ทุก 30 นาที: เปิด':'Telegram ทุก 30 นาที: ปิด';
  const ac=$('accounts');ac.replaceChildren(...model.accounts.map(x=>el('span',x.label+(x.ok?' ✓':' ยังอ่านไม่ได้'),x.ok?'pill':'pill off')));
  const rows=$('rows'),summary=$('summary');rows.replaceChildren();summary.replaceChildren();
  const test=$('testSku'),testOld=test.value;test.replaceChildren(new Option('เลือกสินค้า',''),...model.rows.map(r=>new Option(r.name,r.sku)));if(model.rows.some(r=>r.sku===testOld))test.value=testOld;
@@ -47,7 +47,7 @@ function render(){
  }
  renderCampaigns();
  const h=$('history');h.replaceChildren();const table=el('table');
- for(const snap of [...model.history].reverse()){for(const x of snap.rows){const tr=el('tr');for(const key of [snap.hour.slice(-2)+':00 · '+x.name,money(x.ads),money(x.gross),ratio(x.roas),money(x.profit)])tr.append(el('td',key));table.append(tr);}}
+ for(const snap of [...model.history].reverse()){for(const x of snap.rows){const tr=el('tr');for(const key of [(snap.hour.length===13?snap.hour.slice(11)+':00':snap.hour.slice(11,16))+' · '+x.name,money(x.ads),money(x.gross),ratio(x.roas),money(x.profit)])tr.append(el('td',key));table.append(tr);}}
  if(table.childElementCount)h.append(table);else h.append(el('p','ยังไม่มีรอบรายงานที่บันทึกในวันนี้'));
 }
 async function load(note){
