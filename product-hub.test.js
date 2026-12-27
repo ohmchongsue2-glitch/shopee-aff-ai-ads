@@ -56,6 +56,16 @@ assert.match(hr,/แชท 10 · ต้นทุนแชท ฿30\.00/);
 const missingRead=hourlyDigest({...hourData,accounts:[{label:'BU1-4',ok:false}]},status)[0].text;
 assert.match(missingRead,/เทียบ 14:30 · ค่าแอด —/);
 assert.match(missingRead,/ต้นทุนแชท ฿20\.00 \(เฉพาะแคมที่เทียบได้\)/);
+const zeroFromOtherAccounts={...hourData,accounts:[{label:'BU1-4',ok:false},{label:'BU1-5',ok:true}],campaigns:[],spentRows:[],spendTotal:0};
+const partial=hourlyDigest(zeroFromOtherAccounts,status)[0].text;
+assert.match(partial,/สะสมวันนี้ · ค่าแอด — \(ยังอ่านไม่ครบ\)/);
+assert.match(partial,/ล่าสุดที่อ่านครบ 14:30 น. · ค่าแอด ฿200\.00/);
+assert.match(partial,/ยังสรุปจำนวนแคมที่ใช้เงินไม่ได้/);
+assert.doesNotMatch(partial,/ค่าแอด ฿0\.00|ใช้เงิน 0 แคม/);
+const trueZero=hourlyDigest({...zeroFromOtherAccounts,accounts:[{label:'BU1-4',ok:true}]},status)[0].text;
+assert.match(trueZero,/สะสมวันนี้ · ค่าแอด ฿0\.00/);
+assert.match(trueZero,/ใช้เงิน 0 แคม/);
+
 
 
 (async()=>{

@@ -152,7 +152,9 @@ function hourlyPerformance(r,hour){
  const cur=hourSnapshot(r);
  const chat=observedActions(cur.rows,conversationType,0),buy=purchaseCost(cur.rows);
  const known=(m)=>!cur.complete||cur.rows.length<cur.size||m.missing>0;
- const today='สะสมวันนี้'+(cur.complete?'':' (บางบัญชี)')+' · ค่าแอด '+(r.accounts.some(a=>a.ok)?'฿'+fmt(cur.spend):'—')+
+ const lastFull=(r.history??[]).filter(x=>x.hour.startsWith(r.date)&&x.adSnapshot?.complete&&Number.isSafeInteger(x.adSnapshot.spend)).at(-1);
+ const lastLine=!cur.complete&&lastFull?'\nล่าสุดที่อ่านครบ '+lastFull.hour.slice(11,16)+' น. · ค่าแอด ฿'+fmt(lastFull.adSnapshot.spend):'';
+ const today='สะสมวันนี้ · ค่าแอด '+(cur.complete?'฿'+fmt(cur.spend):cur.spend>0?'฿'+fmt(cur.spend)+' (บางบัญชี)':'— (ยังอ่านไม่ครบ)')+lastLine+
   '\n'+metricText('แชท','ต้นทุนแชท',chat.count,chat.spend,known(chat))+
   '\n'+metricText('ซื้อ Meta','ต้นทุนซื้อ',buy.count,buy.spend,known(buy));
  const previous=previousSlot(hour);
@@ -203,7 +205,8 @@ function hourlyDigest(r,live,already=[],base='',hour=slot(local(Date.parse(r.at)
  const group=(title,rows,line)=>rows.length?'\n\n'+title+'\n'+rows.map(x=>'• '+label(x)+'\n  '+line(x)).join('\n'):'';
  const failed=r.accounts.filter(x=>!x.ok||!status.get(x.label)).map(x=>x.label);
  const header='📊 Meta Ads '+r.date+' · '+local(Date.parse(r.at)).slice(11,16)+' น.';
- let summary=hourlyPerformance(r,hour)+'\nใช้เงิน '+r.spentRows.length+' แคม'+
+ const coverage=r.accounts.every(a=>a.ok)?'ใช้เงิน '+r.spentRows.length+' แคม':r.spentRows.length?'พบ '+r.spentRows.length+' แคมที่ใช้เงินในบัญชีที่อ่านได้':'ยังสรุปจำนวนแคมที่ใช้เงินไม่ได้';
+ let summary=hourlyPerformance(r,hour)+'\n'+coverage+
   (failed.length?' · ข้อมูลไม่ครบ: '+failed.join(', '):'')+'\n\n'+profitDigest(r,hour)+
   group('🔴 ซื้อแพงกว่า ฿100',expensive,buyLine)+group('🟢 ซื้อไม่เกิน ฿80',cheap,buyLine)+
   group('💬 แชทถูกสุด',chat,x=>'ต้นทุนแชท ฿'+fmt(Math.round(x.chatCost))+' ('+x.chats+' แชท)');
@@ -287,6 +290,12 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
    }
   });return {added,skipped};
  }
+ function logMetaReadFailure(stage,label,e){
+  const code=Number(e?.meta?.code);
+  const local=['scope','data','row','paging'].includes(e?.message)?e.message:null;
+  const reason=e?.metaRate?'rate_limit':Number.isSafeInteger(code)&&code>0?'meta_code_'+code:e?.name==='TimeoutError'?'timeout':local||'request_failed';
+  logger('PRODUCT_HUB META_READ_FAILED '+stage+' '+label+' '+reason);
+ }
  const cache=new Map(), pending=new Map();
  async function ads(d){
   const c=cache.get(d);if(c&&now()-c.at<120000)return c;
@@ -311,7 +320,7 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
       if(!j.paging?.next)return{label,ok:true,rows};
       cursor=j.paging?.cursors?.after;if(typeof cursor!=='string'||!cursor||cursor.length>4096||cursors.has(cursor))throw Error('paging');cursors.add(cursor);
      }throw Error('paging');
-    }catch{return{label,ok:false,rows:[]};}
+    }catch(e){logMetaReadFailure('insights',label,e);return{label,ok:false,rows:[]};}
    }));
    const result={at:now(),accounts:a.map(({label,ok,rows})=>({label,ok,hasRows:rows.length>0})),rows:a.flatMap(x=>x.rows)};
    if(cache.size>30)cache.clear();cache.set(d,result);return result;
@@ -338,7 +347,7 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
      cursor=j.paging?.cursors?.after;if(typeof cursor!=='string'||!cursor||cursor.length>4096||cursors.has(cursor))throw Error('paging');cursors.add(cursor);
     }
     throw Error('paging');
-   }catch{return {label,on:null};}
+   }catch(e){logMetaReadFailure('active',label,e);return {label,on:null};}
   }));
   try{const data=await activePending;activeCache={at:now(),data};return data;}finally{activePending=null;}
  }
