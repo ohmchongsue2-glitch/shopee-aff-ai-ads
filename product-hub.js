@@ -448,7 +448,7 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
     const {sku,offer}=spec;
     const expected=sku==='cup'?'482298738306257':manual.get('BU1-4:'+reference[sku])===sku?pages.get(reference[sku]):null;
     const actual=pages.get(c.key.split(':')[1]);
-    if(!offer.test(c.name)||!s.products[sku])reasons.set(c.key,'สินค้าไม่ชัด');
+    if(!offer.test(c.name.replace(/\s+/gu,' '))||!s.products[sku])reasons.set(c.key,'สินค้าไม่ชัด');
     else if(!expected||!actual)reasons.set(c.key,'เพจไม่ครบ');
     else if(actual!==expected)reasons.set(c.key,'เพจต่างกัน');
     else verified.set(c.key,sku);

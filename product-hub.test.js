@@ -195,7 +195,7 @@ assert.doesNotMatch(trueZero,/ยังอ่านไม่ครบ/);
    if(!u.pathname.endsWith('/insights'))return graph(url);
    if(!url.startsWith('/act_111111/')||mode==='none')return {data:[]};
    return {data:fixture.map((campaign_id,i)=>({
-    campaign_id,campaign_name:i===7?'โคมไฟแขวนโซลาร์เซลล์ / เตียจิงฮ้ง ค้าขาย / 04 - สำเนา - สำเนา':
+    campaign_id,campaign_name:i===7?'โคมไฟแขวนโซลาร์เซลล์ / เตียจิงฮ้ง ค้าขาย   / 04 - สำเนา - สำเนา':
      i===8?'GTP03 นก 2 ชุด 389 | โคลนเที่ยงคืน 25 ธ.ค. | 01':i===9?'ถ้วย - สำเนา':
      mode==='mixed'&&i===0?'ถ้วย + แก้วเก็บความเย็น':'🥣 ถ้วยเซรามิกพร้อมฝาปิด คุณอาพูด 2 - look - สำเนา',
     spend:amounts[i]??'50.00',impressions:'100',account_currency:'THB',date_start:'2026-12-14',date_stop:'2026-12-14',
