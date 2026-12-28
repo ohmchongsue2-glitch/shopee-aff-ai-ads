@@ -19,6 +19,26 @@ function namedProduct(name){
  const bird=text.includes('นำเข้าตามเทรนด์'),glass=/แก้ว(?:น้ำ)?(?:เก็บ|ก็บ)ความเย็น/u.test(text);
  return bird===glass?null:bird?'bird':'cupglass';
 }
+// Report-only assignments. Never infer other copies from these titles.
+// Require both the observed offer and a single creative Page matching the reference.
+const candidates=new Map();
+function register(sku,offer,ids){
+ for(const id of ids.split(' '))candidates.set('BU1-4:'+id,{sku,offer});
+}
+register('cup',/^🥣\s*ถ้วยเซรามิกพร้อมฝาปิด คุณอาพูด 2 - look(?: - สำเนา)+$/u,
+ '120251162998020420 120251162997990420 120251224132080420 120251224132070420 120251224132060420 120251224132050420 120251224132040420');
+register('lamp',/^โคมไฟแขวนโซลาร์เซลล์ \/ เตียจิงฮ้ง ค้าขาย \/ 04(?: - สำเนา)+$/,
+ '120251224010560420 120251224010550420 120251224010660420 120251224010580420 120251224010540420');
+register('lamp',/^LED ตะเกียง \| เตียจิงฮ้ง ค้าขาย \| ซื้อ 1-1-1 \| กลางวัน-กลางคืน ฿199(?: - สำเนา)*(?: - สำ)?$/,
+ '120251162767870420 120251186168490420');
+register('bird',/^GTP03 นก 2 ชุด 389 \| โคลนเที่ยงคืน 25 ธ.ค. \| 0[13]$/,
+ '120251189610410420 120251189610610420');
+register('bird',/^นกหลัก \| กดถามก่อน 01 \| ซื้อ 1-1-1 \| 199\/389 - สำเนา$/,
+ '120251224370430420 120251224370380420 120251224370410420');
+register('bird',/^นกหลัก \| ซื้อ 1-1-1 \| ฿199 \| ของขวัญ 1:07 \| 26 ธ.ค. - สำเนา$/,
+ '120251224274210420 120251224274190420 120251224274200420');
+const reference={bird:'120251156858050420',lamp:'120251215838950420'};
+const linkHash=links=>createHash('sha256').update([...links].sort().join('|')).digest('hex').slice(0,20);
 const autoProducts=new Set(['bird','cupglass']);
 const reportLinks=p=>p.effectiveLinks??p.links;
 const metaTypes=['omni_purchase','purchase','onsite_conversion.purchase','onsite_conversion.messaging_purchase'];
@@ -194,7 +214,7 @@ function hourlyDigest(r,live,already=[],base='',hour=slot(local(Date.parse(r.at)
   const last=(r.history??[]).findLast(x=>x.hour.startsWith(r.date)&&x.adSnapshot?.complete&&Number.isSafeInteger(x.adSnapshot.spend));
   if(last)lines.push('ล่าสุดที่อ่านครบ '+last.hour.slice(11)+' น. · ค่าแอด ฿'+fmt(last.adSnapshot.spend));
  }
- const metric=(title,m,partial)=>title+' '+(m?.count==null?'—':m.count+(m.count>0?' เฉลี่ย ฿'+fmt(Math.round(m.spend/m.count)):'')+(partial||m.missing?' บางส่วน':''));
+ const metric=(title,m,partial)=>title+' '+(m?.count==null||(!m.count&&(partial||m.missing))?'—':m.count+(m.count>0?' เฉลี่ย ฿'+fmt(Math.round(m.spend/m.count)):'')+(partial||m.missing?' บางส่วน':''));
  lines.push(metric('แชท',observedActions(cur.rows,conversationType,0),!full)+' · '+metric('ซื้อ Meta',purchaseCost(cur.rows),!full));
  const products=(r.rows??[]).filter(x=>x.ads>0||x.partialSpend>0||x.chats?.count>0||x.metaOrders?.count>0||x.gross>0||x.metaGross>0||x.metaPartial>0)
   .sort((a,b)=>(b.ads??b.partialSpend??0)-(a.ads??a.partialSpend??0));
@@ -207,15 +227,41 @@ function hourlyDigest(r,live,already=[],base='',hour=slot(local(Date.parse(r.at)
    (paid.length<products.length||r.unmapped?.count||!full?' เฉพาะ '+paid.length+' สินค้าที่ครบ':''));
  }else if(recorded.length)lines.push('ชำระจริงที่บันทึก ฿'+fmt(recorded.reduce((n,x)=>n+x.gross,0))+' · กำไร —');
  else lines.push('ชำระจริงและกำไร —');
- if(r.unmapped)lines.push('ไม่จับคู่ '+(!full&&!r.unmapped.count?'—':r.unmapped.count+' แคม · ฿'+fmt(r.unmapped.spend)+(full?'':' บางบัญชี')));
- if(products.length)lines.push('','สินค้า · ค่าแอด · แชท · ซื้อ Meta');
- for(const [i,x] of products.entries()){
-  const amount=x.ads!=null?'฿'+fmt(x.ads):x.partialSpend>0?'฿'+fmt(x.partialSpend)+' บางส่วน':'—';
-  const count=m=>m?.count==null?'—':m.count+(m.missing||x.ads==null?' บางส่วน':'');
-  const row=[compactName(x.name||x.sku,18),amount,count(x.chats),count(x.metaOrders)].join(' · ');
-  if(lines.join('\n').length+row.length>3750){lines.push('อีก '+(products.length-i)+' สินค้า');break;}
-  lines.push(row);
+ const all=[...(r.rows??[])].sort((a,b)=>Number(b.sku==='cup')-Number(a.sku==='cup')||
+  (b.ads??b.partialSpend??0)-(a.ads??a.partialSpend??0));
+ const perResult=(m,partial)=>{
+  if(m?.count==null||(!m.count&&(partial||m.missing)))return '—';
+  return m.count+(m.count>0&&Number.isSafeInteger(m.spend)?' × ฿'+fmt(Math.round(m.spend/m.count)):' × —')+
+   (partial||m.missing?'*':'');
+ };
+ const productLines=all.map(x=>{
+  const partial=x.ads==null,rate=x.closeRate;
+  const amount=!partial?'฿'+fmt(x.ads):x.partialSpend>0?'฿'+fmt(x.partialSpend)+'*':'—';
+  const ratio=rate?.chats>0&&Number.isSafeInteger(rate.orders)&&(rate.orders>0||(!partial&&!rate.missing))?
+   (100*rate.orders/rate.chats).toFixed(1)+'%'+(partial||rate.missing?'*':''):'—';
+  const paidRate=x.input&&Number.isSafeInteger(x.orders)&&!partial&&x.chats?.count>0&&!x.chats.missing?
+   ' · ปิดบิลรวม '+(100*x.orders/x.chats.count).toFixed(1)+'%':'';
+  return [compactName(x.name||x.sku,18),amount,perResult(x.chats,partial),perResult(x.metaOrders,partial),ratio].join(' · ')+paidRate;
+ });
+ if(productLines.length)lines.push('','สินค้า · แอด · แชท × ต้นทุน · ซื้อ Meta × ต้นทุน · %ซื้อ Meta เทียบแชท');
+ if(productLines.some(t=>t.includes('*')))lines.push('* เฉพาะแคมที่มีข้อมูล');
+ const tail=[];
+ if(r.unmapped)tail.push('ไม่จับคู่ '+(!full&&!r.unmapped.count?'—':r.unmapped.count+' แคม · ฿'+fmt(r.unmapped.spend)+(full?'':' บางบัญชี')));
+ const pending=r.campaigns.filter(x=>x.mapped===false&&x.spend>0);
+ const tags=new Map();
+ for(const x of pending)tags.set(x.key.slice(-9),(tags.get(x.key.slice(-9))??0)+1);
+ for(const x of pending){
+  const tag=x.account+'…'+x.key.slice(-9);
+  tail.push(compactName(x.name,16)+' '+(tags.get(x.key.slice(-9))>1?x.key:tag)+' · '+(x.reason||'ยังไม่ยืนยันสินค้า'));
  }
+ const append=(items,unit,reserve=0)=>{
+  for(const [i,line] of items.entries()){
+   if(lines.join('\n').length+line.length+reserve>3810){lines.push('อีก '+(items.length-i)+' '+unit);break;}
+   lines.push(line);
+  }
+ };
+ append(productLines,'สินค้า',tail.length?100:0);
+ append(tail,'แคม');
  return [{text:lines.join('\n'),keys}];
 }
 function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=console.log,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
@@ -363,23 +409,78 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
   }));
   try{const data=await activePending;activeCache={at:now(),data};return data;}finally{activePending=null;}
  }
+ const proofCache=new Map();
+ async function verifyPages(rows,deadline){
+  const account=env.TELEGRAM_AD_ACCOUNT_BU14;
+  const ids=[...new Set([...rows.map(x=>x.key.split(':')[1]),...Object.values(reference)])].sort();
+  const cacheKey=account+':'+ids.join(',');
+  const saved=proofCache.get(cacheKey);
+  if(saved?.expires>now())return saved.pages;
+  const pages=new Map();
+  try{
+   // One filtered account read via the existing guard. Never accept a partial ad list.
+   const q=new URLSearchParams({fields:'campaign_id,creative{effective_object_story_id}',limit:'200',
+    filtering:JSON.stringify([{field:'campaign.id',operator:'IN',value:ids}])});
+   const result=await readGraph('/act_'+account+'/ads?'+q,deadline);
+   if(!Array.isArray(result?.data)||result.paging?.next)throw Error('paging');
+   for(const ad of result.data){
+    if(!ids.includes(ad.campaign_id))throw Error('scope');
+    const page=/^(\d+)_[0-9]+$/.exec(ad.creative?.effective_object_story_id)?.[1]??null;
+    if(!pages.has(ad.campaign_id))pages.set(ad.campaign_id,page);
+    else if(pages.get(ad.campaign_id)!==page)pages.set(ad.campaign_id,null);
+   }
+  }catch(e){pages.clear();logMetaReadFailure('creative','BU1-4',e);}
+  if(proofCache.size>=8)proofCache.clear();
+  proofCache.set(cacheKey,{pages,expires:now()+(pages.size?1800000:120000)});
+  return pages;
+ }
  async function report(d,deadline=0){
   if(!day(d)||d>local(now()).slice(0,10))throw err('เลือกวันที่ไม่เกินวันนี้');
   const a=await ads(d,deadline),s=read(),by=new Map(a.rows.map(x=>[x.key,x])),status=new Map(a.accounts.map(x=>[x.label,x.ok]));
   const products=Object.values(s.products),manual=new Map(products.flatMap(p=>p.links.map(k=>[k,p.sku]))),auto=new Map();
+  const pendingProof=a.rows.filter(c=>candidates.has(c.key)&&!manual.has(c.key));
+  const pages=pendingProof.length?await verifyPages(pendingProof,deadline):new Map();
+  const reasons=new Map(),verified=new Map(),uncertain=new Set();
   for(const c of a.rows){
    if(manual.has(c.key))continue;
+   const spec=candidates.get(c.key);
+   if(spec){
+    const {sku,offer}=spec;
+    const expected=sku==='cup'?'482298738306257':manual.get('BU1-4:'+reference[sku])===sku?pages.get(reference[sku]):null;
+    const actual=pages.get(c.key.split(':')[1]);
+    if(!offer.test(c.name)||!s.products[sku])reasons.set(c.key,'สินค้าไม่ชัด');
+    else if(!expected||!actual)reasons.set(c.key,'เพจไม่ครบ');
+    else if(actual!==expected)reasons.set(c.key,'เพจต่างกัน');
+    else verified.set(c.key,sku);
+    if(reasons.has(c.key)&&c.spend>0)uncertain.add(sku);
+    continue;
+   }
    const key=namedProduct(c.name);
    if(key&&Object.hasOwn(s.products,key))auto.set(c.key,key);
   }
-  const claimed=new Map([...manual,...auto]),namedBy=new Map();
+  // Reconcile the incident against the saved Thai slot, never against today's later spend.
+  if(deadline&&d==='2026-12-28'&&a.accounts.every(x=>x.ok)){
+   const old=s.history.find(h=>h.hour===d+'T08:00');
+   const snap=old?.adSnapshot;
+   if(snap?.complete&&snap.size===snap.rows.length){
+    const historical=new Set(snap.rows.map(x=>x.key));
+    const before=new Map([...manual,...[...auto].filter(([k])=>historical.has(k))]);
+    const checks=old.rows.every(x=>x.mapping===linkHash([...before].filter(([,sku])=>sku===x.sku).map(([key])=>key)));
+    const gap=snap.rows.filter(x=>!before.has(x.key));
+    const exact=new Set(gap.map(x=>x.key)).size===candidates.size&&gap.every(x=>candidates.has(x.key))&&gap.reduce((n,x)=>n+x.spend,0)===151721;
+    logger('PRODUCT_HUB RECONCILE_0800 links='+checks+' exact='+exact+' confirmed='+gap.filter(x=>verified.has(x.key)).length);
+   }
+  }
+  const claimed=new Map([...manual,...auto,...verified]),namedBy=new Map();
   for(const [k,key] of auto){if(!namedBy.has(key))namedBy.set(key,[]);namedBy.get(key).push(k);}
   const rows=products.map(p=>{
-   const autoLinks=namedBy.get(p.sku)??[],effectiveLinks=[...p.links,...autoLinks];
+   const autoLinks=namedBy.get(p.sku)??[],verifiedLinks=[...verified].filter(([,sku])=>sku===p.sku).map(([k])=>k);
+   const effectiveLinks=[...p.links,...autoLinks,...verifiedLinks];
    const matches=effectiveLinks.map(x=>by.get(x)).filter(Boolean),partialSpend=matches.length?matches.reduce((t,x)=>t+x.spend,0):null;
    // A failed account may contain unobserved new matches; never imply these totals are complete.
-   const missingAccount=autoProducts.has(p.sku)&&a.accounts.some(x=>!x.ok);
-   const spend=!missingAccount&&effectiveLinks.length&&effectiveLinks.every(x=>status.get(x.split(':')[0]))?(partialSpend??0):null;
+   const missingAccount=uncertain.has(p.sku)||(autoProducts.has(p.sku)&&a.accounts.some(x=>!x.ok))||
+    (['cup','lamp','bird'].includes(p.sku)&&!status.get('BU1-4'));
+   const spend=!missingAccount&&effectiveLinks.length&&effectiveLinks.every(x=>status.get(x.split(':')[0]))?partialSpend:null;
    const imp=matches.reduce((t,x)=>t+x.imp,0),input=s.sales[d+'/'+p.sku]??null;
    const active=matches.filter(x=>x.spend>0||x.imp>0||Object.keys(x.meta).length>0||Object.keys(x.actions).length>0);
    const metaType=spend!==null&&active.length?metaTypes.find(k=>active.every(x=>Object.hasOwn(x.meta,k)))??null:null;
@@ -400,14 +501,14 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
    const metaRoas=metaGross!==null&&spend>0?metaGross/spend:null;
    const observedSpend=known.length?known.reduce((sum,x)=>sum+x.spend,0):null;
    const observedRoas=metaGross===null&&metaPartial!==null&&observedSpend>0?metaPartial/observedSpend:null;
-   const mapping=createHash('sha256').update([...effectiveLinks].sort().join('|')).digest('hex').slice(0,20);
-   return {...p,effectiveLinks,autoLinks,offerPrice:offerOf(p),offerBE:offerBreakEven(p),productSettings:{shipping:p.shipping,vat:p.vat,adVat:p.adVat},...calc({...p,...input?.settings},input,spend),input,partialSpend,metaGross,metaPartial,metaMissing,metaCount:known.length,metaRoas,observedRoas,observedSpend,metaType,chats,metaOrders,closeRate,mapping,seen:matches.length,cpm:spend!==null&&imp?Math.round(spend*1000/imp):null};
+   const mapping=linkHash(effectiveLinks);
+   return {...p,effectiveLinks,autoLinks,verifiedLinks,offerPrice:offerOf(p),offerBE:offerBreakEven(p),productSettings:{shipping:p.shipping,vat:p.vat,adVat:p.adVat},...calc({...p,...input?.settings},input,spend),input,partialSpend,metaGross,metaPartial,metaMissing,metaCount:known.length,metaRoas,observedRoas,observedSpend,metaType,chats,metaOrders,closeRate,mapping,seen:matches.length,cpm:spend!==null&&imp?Math.round(spend*1000/imp):null};
   });
   return {date:d,at:new Date(a.at).toISOString(),hourly:s.hourly,accounts:a.accounts,rows,
    spendTotal:a.rows.reduce((sum,x)=>sum+x.spend,0),
    spentRows:a.rows.filter(x=>x.spend>0).map(x=>({key:x.key,account:x.account})),
    unmapped:a.rows.filter(x=>!claimed.has(x.key)&&x.spend>0).reduce((t,x)=>({count:t.count+1,spend:t.spend+x.spend}),{count:0,spend:0}),
-   campaigns:a.rows.map(x=>{const metric=metaTypes.find(k=>Object.hasOwn(x.meta,k))??null;const metaGross=metric===null?null:x.meta[metric];return {...x,mapped:claimed.has(x.key),mappedSku:claimed.get(x.key)??null,matchSource:manual.has(x.key)?'manual':auto.has(x.key)?'name':null,metaGross,metaRoas:metaGross!==null&&x.spend>0?metaGross/x.spend:null};}).sort((x,y)=>y.spend-x.spend).slice(0,deadline?Infinity:500),history:s.history.filter(x=>x.hour.startsWith(d)).slice(-48)};
+   campaigns:a.rows.map(x=>{const metric=metaTypes.find(k=>Object.hasOwn(x.meta,k))??null;const metaGross=metric===null?null:x.meta[metric];return {...x,mapped:claimed.has(x.key),mappedSku:claimed.get(x.key)??null,reason:reasons.get(x.key),matchSource:manual.has(x.key)?'manual':verified.has(x.key)?'verified':auto.has(x.key)?'name':null,metaGross,metaRoas:metaGross!==null&&x.spend>0?metaGross/x.spend:null};}).sort((x,y)=>y.spend-x.spend).slice(0,deadline?Infinity:500),history:s.history.filter(x=>x.hour.startsWith(d)).slice(-48)};
  }
  function messages(r,key,hour=null,live=[]){
   const rows=r.rows.filter(x=>!key||x.sku===key);
@@ -505,7 +606,7 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
      x.campaignAlerts={date:r.date,keys:[...new Set([...old,...m.keys])]};
     });
    }
-   logger('PRODUCT_HUB HOURLY_DELIVERED COMPACT compact-v3 '+h+' parts='+list.length+' insights='+r.accounts.filter(a=>a.ok).length+' active='+live.filter(a=>a.enabled).length+' alerts='+list.flatMap(m=>m.keys).length);
+   logger('PRODUCT_HUB HOURLY_DELIVERED COMPACT coverage-v4 '+h+' confirmed='+r.rows.reduce((n,x)=>n+x.verifiedLinks.length,0)+' cup='+r.rows.find(x=>x.sku==='cup')?.verifiedLinks.length+' unmatched='+r.unmapped.count+' products='+r.rows.length+' parts='+list.length+' insights='+r.accounts.filter(a=>a.ok).length+' active='+live.filter(a=>a.enabled).length+' alerts='+list.flatMap(m=>m.keys).length);
   }catch{retry=now()+120000;logger('PRODUCT_HUB HOURLY_TEMPORARY_ERROR');}finally{busy=false;}
  }
  async function telegram({m,send,owner}){

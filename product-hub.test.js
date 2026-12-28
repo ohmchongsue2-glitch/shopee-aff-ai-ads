@@ -57,12 +57,20 @@ assert.equal(dual.text.match(/BU1-4…/g).length,1);
 assert.match(dual.text,/100\.01 · 1 ซื้อ · 0 แชท/);
 const large=hourlyDigest({...shortReport,rows:Array.from({length:80},(_,i)=>({name:'ลอง | ทดสอบ / '+i,ads:12000,chats:{count:2},metaOrders:{count:3}}))},status);
 assert.equal(large.length,1);assert.ok(large[0].text.length<3900);assert.doesNotMatch(large[0].text,/[|\/]/);
+const paired={sku:'cup',name:'ถ้วยส้ม',ads:50000,chats:{count:10,spend:20000,missing:1},
+ metaOrders:{count:2,spend:15000,missing:1},closeRate:{chats:4,orders:1,missing:2}};
+const coverage=hourlyDigest({...shortReport,rows:[paired]},status)[0].text;
+assert.match(coverage,/ถ้วยส้ม · ฿500.00 · 10 × ฿20.00\* · 2 × ฿75.00\* · 25.0%\*/);
+const unknownZero=hourlyDigest({...shortReport,rows:[{...paired,metaOrders:{count:0,missing:1},closeRate:{chats:4,orders:0,missing:1}}]},status)[0].text;
+assert.match(unknownZero,/ถ้วยส้ม .* · — · —$/);
+const confirmedZero=hourlyDigest({...shortReport,rows:[{...paired,metaOrders:{count:0,missing:0},closeRate:{chats:4,orders:0,missing:0}}]},status)[0].text;
+assert.match(confirmedZero,/ถ้วยส้ม .* · 0 × — · 0.0%$/);
 const withProfit={...shortReport,rows:[{sku:'bird',mapping:'m',ads:1000,input:{},gross:100000,profit:10000}],
  history:[{hour:'2026-12-14T14:30',metric:'meta-v1',rows:[{sku:'bird',mapping:'m',gross:80000,profit:8000}]}]};
 const line=hourlyDigest(withProfit,status)[0].text;
 assert.match(line,/ชำระจริง ฿1,000\.00 · กำไร ฿100\.00/);
 const noCost=hourlyDigest({...withProfit,rows:[{...withProfit.rows[0],profit:null},{sku:'idle',ads:0}]},status)[0].text;
-assert.match(noCost,/ชำระจริงที่บันทึก ฿1,000[.]00 · กำไร —/);assert.doesNotMatch(noCost,/idle/);
+assert.match(noCost,/ชำระจริงที่บันทึก ฿1,000[.]00 · กำไร —/);assert.match(noCost,/idle · ฿0.00 · — · — · —/);
 const loss=hourlyDigest({...withProfit,rows:[{...withProfit.rows[0],profit:-2000}]},status)[0].text;
 assert.match(loss,/ขาดทุน ฿20\.00/);
 assert.match(first[0].text,/ชำระจริงและกำไร —/);
@@ -151,13 +159,74 @@ assert.doesNotMatch(trueZero,/ยังอ่านไม่ครบ/);
    continue;
   }
   if(recovered){
-   assert.match(out[0],/🚨.*444444.*0 แชท · 0 ซื้อ Meta[\s\S]*แชท 0 · ซื้อ Meta 0[\s\S]*กำไร ฿90\.00[\s\S]*นก · ฿100\.00 · 0 · 0/);
+   assert.match(out[0],/🚨.*444444.*0 แชท · 0 ซื้อ Meta[\s\S]*แชท 0 · ซื้อ Meta 0[\s\S]*กำไร ฿90\.00[\s\S]*นก · ฿100\.00 · 0 × — · 0 × — · —/);
    assert.ok(out[0].length<500);
    time+=1800000;await restart.tick();
    assert.equal(out.length,2);assert.doesNotMatch(out[1],/🚨/);assert.match(out[1],/444444.*0 แชท · 0 ซื้อ Meta/);
   }else{
    assert.doesNotMatch(out[0],/🚨|แอด ฿0\.00|กำไร ฿/);
    assert.match(out[0],/ยังอ่านไม่ครบ/);
+  }
+ }
+ // Production-shaped, read-only fixtures. The spend for missing chat rows must never enter chat cost.
+ const cups=['120251162998020420','120251162997990420','120251224132080420','120251224132070420','120251224132060420','120251224132050420','120251224132040420'];
+ const amounts=['44.17','33.89','26.93','29.65','39.61','29.46','24.92'];
+ const lamp='120251224010560420',bird='120251189610410420';
+ const fixture=[...cups,lamp,bird,'123456789'];
+ for(const mode of ['ok','conflict','partial','manual','mixed','none']){
+  let proofs=0;const received=[];
+  const readOnly=async(url,opt)=>{
+   assert.equal(opt.method,undefined);
+   const u=new URL('https://example.test'+url);
+   if(!u.pathname.startsWith('/act_'))return {id:u.pathname.slice(1),account_id:'111111'};
+   if(u.pathname.endsWith('/campaigns'))return {data:[]};
+   if(u.pathname.endsWith('/ads')){
+    proofs++;
+    assert.equal(u.pathname,'/act_111111/ads');
+    const ids=JSON.parse(u.searchParams.get('filtering'))[0].value;
+    if(mode==='manual')assert(!ids.includes(cups[0]));
+    const data=ids.map(campaign_id=>{
+     const page=cups.includes(campaign_id)?'482298738306257':[lamp,'120251215838950420'].includes(campaign_id)?'111110':'222220';
+     return {campaign_id,creative:{effective_object_story_id:page+'_888888'}};
+    });
+    if(mode==='conflict')data.push({campaign_id:cups[0],creative:{effective_object_story_id:'222220_987654'}});
+    return {data,...(mode==='partial'?{paging:{next:'more'}}:{})};
+   }
+   if(!u.pathname.endsWith('/insights'))return graph(url);
+   if(!url.startsWith('/act_111111/')||mode==='none')return {data:[]};
+   return {data:fixture.map((campaign_id,i)=>({
+    campaign_id,campaign_name:i===7?'โคมไฟแขวนโซลาร์เซลล์ / เตียจิงฮ้ง ค้าขาย / 04 - สำเนา - สำเนา':
+     i===8?'GTP03 นก 2 ชุด 389 | โคลนเที่ยงคืน 25 ธ.ค. | 01':i===9?'ถ้วย - สำเนา':
+     mode==='mixed'&&i===0?'ถ้วย + แก้วเก็บความเย็น':'🥣 ถ้วยเซรามิกพร้อมฝาปิด คุณอาพูด 2 - look - สำเนา',
+    spend:amounts[i]??'50.00',impressions:'100',account_currency:'THB',date_start:'2026-12-14',date_stop:'2026-12-14',
+    actions:i===8?[{action_type:'omni_purchase',value:2},{action_type:'purchase',value:2},{action_type:chatType,value:5}]:
+     [0,3,5,6].includes(i)?[{action_type:chatType,value:'1'}]:[]
+   }))};
+  };
+  const bot=createHub({dir:path.join(dir,'proof-'+mode),env,graph:readOnly,now:()=>clock,logger:()=>{}});
+  for(const [sku,name,links] of [['cup','ถ้วยส้ม',['BU1-4:666666']],['bird','นก',['BU1-4:120251156858050420']],['lamp','โคมไฟ',['BU1-4:120251215838950420']],['cupglass','แก้ว',mode==='manual'?['BU1-4:'+cups[0]]:[]]])
+   await bot.product({sku,name,links,unitCost:10,shipping:18});
+  bot.sale({sku:'bird',date:'2026-12-14',orders:1,qty:1,gross:200});
+  bot.authorize('554433',async(_,body)=>{received.push(body);return {message_id:1}},()=>true);
+  await bot.tick();await bot.tick();
+  assert.equal(received.length,1);
+  const details=await bot.report('2026-12-14'),cup=details.rows.find(x=>x.sku==='cup');
+  assert.equal(proofs,mode==='none'?0:1);
+  assert.match(received[0],/ถ้วยส้ม · /);assert.match(received[0],/แก้ว · /);
+  assert.doesNotMatch(received[0],/[|\/]/);
+  if(mode==='ok'){
+   assert.equal(cup.ads,22863);assert.equal(cup.chats.spend,12820);assert.equal(cup.metaOrders.count,null);
+   assert.equal(details.unmapped.count,1);
+   assert.match(received[0],/ถ้วยส้ม · ฿228.63 · 4 × ฿32.05\* · — · —/);
+   assert.match(received[0],/นก · ฿50.00 · 5 × ฿10.00 · 2 × ฿25.00 · 40.0% · ปิดบิลรวม 20.0%/);
+   assert.match(received[0],/123456789 · ยังไม่ยืนยันสินค้า/);
+  }else if(mode==='manual'){
+   assert.equal(cup.ads,18446);assert.equal(details.rows.find(x=>x.sku==='cupglass').ads,4417);
+  }else{
+   assert.equal(cup.ads,null);
+   if(mode==='none')assert.match(received[0],/ถ้วยส้ม · — · — · — · —/);
+   if(mode==='conflict'||mode==='partial')assert.match(received[0],/เพจไม่ครบ/);
+   if(mode==='mixed')assert.match(received[0],/สินค้าไม่ชัด/);
   }
  }
  const p={sku:'heart',name:'โมบายหัวใจ',unitCost:75,shipping:18,vat:true,adVat:false,links:['BU1-4:444444','BU1-7:999999']};
