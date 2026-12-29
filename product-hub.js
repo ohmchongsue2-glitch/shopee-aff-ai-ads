@@ -372,7 +372,7 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
       if(!Array.isArray(j?.data))throw Error('data');
       for(const x of j.data){
        const spend=cash(x.spend),imp=int(x.impressions);
-       const reason=x.date_start!==d||x.date_stop!==d?'row_date':x.account_currency!=='THB'?'row_currency':spend===null?'row_spend':imp===null?'row_impressions':!id(x.campaign_id)?'row_campaign_id':seen.has(x.campaign_id)?'row_duplicate_campaign':null;
+       const reason=x.date_start!==d||x.date_stop!==d?'row_date':x.account_currency!=='THB'?'row_currency':spend===null?'row_spend':!id(x.campaign_id)?'row_campaign_id':seen.has(x.campaign_id)?'row_duplicate_campaign':null;
        if(reason)throw Error(reason);
        seen.add(x.campaign_id);rows.push({key:label+':'+x.campaign_id,account:label,name:clean(x.campaign_name),spend,imp,meta:metaValues(x.action_values),actions:actionCounts(x.actions)});
       }
@@ -482,7 +482,8 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
    const missingAccount=uncertain.has(p.sku)||(autoProducts.has(p.sku)&&a.accounts.some(x=>!x.ok))||
     (['cup','lamp','bird'].includes(p.sku)&&!status.get('BU1-4'));
    const spend=!missingAccount&&effectiveLinks.length&&effectiveLinks.every(x=>status.get(x.split(':')[0]))?partialSpend:null;
-   const imp=matches.reduce((t,x)=>t+x.imp,0),input=s.sales[d+'/'+p.sku]??null;
+   // Impression coverage affects CPM only, not verified spend or actions.
+   const imp=matches.every(x=>x.imp!==null)?matches.reduce((t,x)=>t+x.imp,0):null,input=s.sales[d+'/'+p.sku]??null;
    const active=matches.filter(x=>x.spend>0||x.imp>0||Object.keys(x.meta).length>0||Object.keys(x.actions).length>0);
    const metaType=spend!==null&&active.length?metaTypes.find(k=>active.every(x=>Object.hasOwn(x.meta,k)))??null:null;
    const seenType=metaType||metaTypes.find(k=>active.some(x=>Object.hasOwn(x.meta,k)))||null;
