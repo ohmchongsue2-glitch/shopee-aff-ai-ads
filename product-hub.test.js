@@ -60,11 +60,22 @@ assert.equal(large.length,1);assert.ok(large[0].text.length<3900);assert.doesNot
 const paired={sku:'cup',name:'ถ้วยส้ม',ads:50000,chats:{count:10,spend:20000,missing:1},
  metaOrders:{count:2,spend:15000,missing:1},closeRate:{chats:4,orders:1,missing:2}};
 const coverage=hourlyDigest({...shortReport,rows:[paired]},status)[0].text;
-assert.match(coverage,/ถ้วยส้ม · ฿500.00 · 10 × ฿20.00\* · 2 × ฿75.00\* · 25.0%\*/);
+assert.match(coverage,/ถ้วยส้ม · ฿500.00 · 10 × ฿50.00\* · 2 × ฿250.00\* · 20.0%\*/);
+const exactRows=[
+ {...paired,sku:'cup',name:'ถ้วยส้ม',ads:5762,chats:{count:4,spend:1000,missing:1},metaOrders:{count:1,spend:1000,missing:1}},
+ {...paired,sku:'bird',name:'นก',ads:163286,chats:{count:51,spend:90000,missing:2},metaOrders:{count:9,spend:30000,missing:2}},
+ {...paired,sku:'lamp',name:'โคมไฟ',ads:113100,chats:{count:43,spend:65000,missing:2},metaOrders:{count:9,spend:40000,missing:2}}];
+const exact=hourlyDigest({...shortReport,rows:exactRows},status)[0].text;
+assert.match(exact,/ถ้วยส้ม .*1 × ฿57\.62\*/);
+assert.match(exact,/นก · ฿1,632\.86 · 51 × ฿32\.02\* · 9 × ฿181\.43\* · 17\.6%\*/);
+assert.match(exact,/โคมไฟ · ฿1,131\.00 · 43 × ฿26\.30\* · 9 × ฿125\.67\* · 20\.9%\*/);
+assert.match(exact,/จำนวนที่ Meta รายงานยังไม่ครบ/);
+const noTotal=hourlyDigest({...shortReport,rows:[{...exactRows[0],ads:null,partialSpend:5762}]},status)[0].text;
+assert.match(noTotal,/ถ้วยส้ม · ฿57\.62\* · 4 × —\* · 1 × —\* · 25\.0%\*/);
 const unknownZero=hourlyDigest({...shortReport,rows:[{...paired,metaOrders:{count:0,missing:1},closeRate:{chats:4,orders:0,missing:1}}]},status)[0].text;
 assert.match(unknownZero,/ถ้วยส้ม .* · — · —$/);
 const confirmedZero=hourlyDigest({...shortReport,rows:[{...paired,metaOrders:{count:0,missing:0},closeRate:{chats:4,orders:0,missing:0}}]},status)[0].text;
-assert.match(confirmedZero,/ถ้วยส้ม .* · 0 × — · 0.0%$/);
+assert.match(confirmedZero,/ถ้วยส้ม .* · 0 × — · 0.0%\*$/);
 const withProfit={...shortReport,rows:[{sku:'bird',mapping:'m',ads:1000,input:{},gross:100000,profit:10000}],
  history:[{hour:'2026-12-14T14:30',metric:'meta-v1',rows:[{sku:'bird',mapping:'m',gross:80000,profit:8000}]}]};
 const line=hourlyDigest(withProfit,status)[0].text;
@@ -87,7 +98,8 @@ const incompleteBase=hourlyDigest({...hourData,history:[{hour:'2026-12-14T14:30'
 assert.match(incompleteBase,/เทียบ 14:30 —/);
 const missingRead=hourlyDigest({...hourData,accounts:[{label:'BU1-4',ok:false}]},status)[0].text;
 assert.match(missingRead,/เทียบ 14:30 —/);
-assert.match(missingRead,/แชท 10 เฉลี่ย ฿30\.00 บางส่วน/);
+assert.match(missingRead,/แชท 10 บางส่วน/);
+assert.doesNotMatch(missingRead,/แชท 10 เฉลี่ย/);
 const zeroFromOtherAccounts={...hourData,accounts:[{label:'BU1-4',ok:false},{label:'BU1-5',ok:true}],campaigns:[],spentRows:[],spendTotal:0};
 const partial=hourlyDigest(zeroFromOtherAccounts,status)[0].text;
 assert.match(partial,/สะสมวันนี้ · ค่าแอด — \(ยังอ่านไม่ครบ\)/);
@@ -217,7 +229,7 @@ assert.doesNotMatch(trueZero,/ยังอ่านไม่ครบ/);
   if(mode==='ok'){
    assert.equal(cup.ads,22863);assert.equal(cup.chats.spend,12820);assert.equal(cup.metaOrders.count,null);
    assert.equal(details.unmapped.count,1);
-   assert.match(received[0],/ถ้วยส้ม · ฿228.63 · 4 × ฿32.05\* · — · —/);
+   assert.match(received[0],/ถ้วยส้ม · ฿228.63 · 4 × ฿57.16\* · — · —/);
    assert.match(received[0],/นก · ฿50.00 · 5 × ฿10.00 · 2 × ฿25.00 · 40.0% · ปิดบิลรวม 20.0%/);
    assert.match(received[0],/123456789 · ยังไม่ยืนยันสินค้า/);
   }else if(mode==='manual'){
