@@ -331,7 +331,7 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
  }
  function logMetaReadFailure(stage,label,e){
   const code=Number(e?.meta?.code);
-  const local=['scope','data','row','paging'].includes(e?.message)?e.message:null;
+  const local=['scope','data','row','paging','row_date','row_currency','row_spend','row_impressions','row_campaign_id','row_duplicate_campaign'].includes(e?.message)?e.message:null;
   const reason=e?.metaRate?'rate_limit':Number.isSafeInteger(code)&&code>0?'meta_code_'+code:e?.name==='TimeoutError'?'timeout':local||'request_failed';
   logger('PRODUCT_HUB META_READ_FAILED '+stage+' '+label+' '+reason);
  }
@@ -372,7 +372,8 @@ function createHub({dir,graph,advise=null,env=process.env,now=Date.now,logger=co
       if(!Array.isArray(j?.data))throw Error('data');
       for(const x of j.data){
        const spend=cash(x.spend),imp=int(x.impressions);
-       if(x.date_start!==d||x.date_stop!==d||x.account_currency!=='THB'||spend===null||imp===null||!id(x.campaign_id)||seen.has(x.campaign_id))throw Error('row');
+       const reason=x.date_start!==d||x.date_stop!==d?'row_date':x.account_currency!=='THB'?'row_currency':spend===null?'row_spend':imp===null?'row_impressions':!id(x.campaign_id)?'row_campaign_id':seen.has(x.campaign_id)?'row_duplicate_campaign':null;
+       if(reason)throw Error(reason);
        seen.add(x.campaign_id);rows.push({key:label+':'+x.campaign_id,account:label,name:clean(x.campaign_name),spend,imp,meta:metaValues(x.action_values),actions:actionCounts(x.actions)});
       }
       if(!j.paging?.next)return{label,ok:true,rows};
